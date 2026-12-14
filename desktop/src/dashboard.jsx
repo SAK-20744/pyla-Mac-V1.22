@@ -4,8 +4,7 @@ import { brawlersByKey } from "./brawler-catalog";
 import { DashboardGreeting } from "./display-name";
 import { entryStyle, styleName } from "./playstyle-rules";
 import { rosterKey } from "../roster.cjs";
-
-const number = new Intl.NumberFormat("en-US");
+import { brawlerName, formatNumber, t } from "./i18n";
 
 const wallpaperWidths = {
   amber: 3272, christmas: 2880, dark: 2912, ember: 2912,
@@ -34,8 +33,8 @@ function Counter({ label, current, target }) {
     <div>
       <dt>{label}</dt>
       <dd>
-        {current == null ? "—" : number.format(current)}
-        {target > 0 && <span> / {number.format(target)}</span>}
+        {current == null ? "—" : formatNumber(current)}
+        {target > 0 && <span> / {formatNumber(target)}</span>}
       </dd>
       {target > 0 && current != null && (
         <progress value={Math.min(current, target)} max={target} aria-label={label} />
@@ -52,14 +51,14 @@ export function DashboardBanner({ theme, displayName, entry, status }) {
       {live ? (
         <div className="session-score">
           <dl>
-            <dt>Current entry</dt>
-            <dd><h1>{entry.brawler || "Current brawler"}</h1></dd>
+            <dt>{t("Current entry")}</dt>
+            <dd><h1>{brawlerName(entry.brawler) || t("Current brawler")}</h1></dd>
           </dl>
-          <dl aria-label="Entry progress" className="session-counts">
+          <dl aria-label={t("Entry progress")} className="session-counts">
             {(entry.trophies > 0 || status.trophies != null) &&
-              <Counter label="Trophies" current={status.trophies} target={entry.trophies} />}
-            <Counter label="Matches" current={status.matches} target={entry.matches} />
-            <Counter label="Wins" current={status.wins} target={entry.wins} />
+              <Counter label={t("Trophies")} current={status.trophies} target={entry.trophies} />}
+            <Counter label={t("Matches")} current={status.matches} target={entry.matches} />
+            <Counter label={t("Wins")} current={status.wins} target={entry.wins} />
           </dl>
         </div>
       ) : <DashboardGreeting name={displayName} />}
@@ -75,39 +74,39 @@ export function QueueSummary({ queue, entry, status, profile, stats, gameMode })
   const saved = !status.active && entry?.brawler ? stats.get(rosterKey(entry.brawler))?.trophies : null;
   const currentOnly = queue.length === 1 && !queue[0].brawler;
   return (
-    <dl className="dashboard-queue" aria-label="Queue summary">
+    <dl className="dashboard-queue" aria-label={t("Queue summary")}>
       {next && (
         <div className="dashboard-brawler">
-          <dt>{status.active && !live ? "Current entry" : "Up next"}</dt>
+          <dt>{status.active && !live ? t("Current entry") : t("Up next")}</dt>
           <dd>
             {portrait && <img src={"brawlers/" + portrait} alt="" width="44" height="44" />}
-            {next.brawler || "Current in-game brawler"}
+            {brawlerName(next.brawler) || t("Current in-game brawler")}
           </dd>
         </div>
       )}
       {!status.active && entry?.trophies > 0 && (
         <div className="dashboard-goal">
-          <dt>{saved != null ? "Saved trophies / target" : "Trophy target"}</dt>
+          <dt>{saved != null ? t("Saved trophies / target") : t("Trophy target")}</dt>
           <dd>
             <Trophy aria-hidden="true" size={15} />
-            {saved != null && <span>{number.format(saved)} / </span>}
-            {number.format(entry.trophies)}
+            {saved != null && <span>{formatNumber(saved)} / </span>}
+            {formatNumber(entry.trophies)}
           </dd>
         </div>
       )}
       {!currentOnly && queue.length > 0 && <div>
-        <dt>Run order</dt>
-        <dd>{live ? `${index + 1} of ${queue.length}` : `${queue.length} ${queue.length === 1 ? "brawler" : "brawlers"} queued`}</dd>
+        <dt>{t("Run order")}</dt>
+        <dd>{live ? t("{position} of {total}", { position: index + 1, total: queue.length }) : t("{count} brawlers queued", { count: queue.length })}</dd>
       </div>}
       {entry && (
         <div>
-          <dt>{live && next ? "Current playstyle" : "Playstyle"}</dt>
+          <dt>{live && next ? t("Current playstyle") : t("Playstyle")}</dt>
           <dd>{styleName(entryStyle(status.active && status.queue ? null : profile, entry))}</dd>
         </div>
       )}
       {gameMode && (
         <div>
-          <dt>Game mode</dt>
+          <dt>{t("Game mode")}</dt>
           <dd>{gameMode}</dd>
         </div>
       )}

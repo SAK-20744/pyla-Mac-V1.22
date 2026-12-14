@@ -7,7 +7,7 @@ use crate::{
     vault,
     workspace::{self, Workspace},
 };
-use alyp_engine::{Service, files, paths::Paths};
+use alyp_engine::{Service, files, i18n::Language, paths::Paths};
 use anyhow::{Context, Result, bail, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use parking_lot::Mutex;
@@ -62,10 +62,11 @@ impl Host {
         report: impl Fn(String) + Send + 'static,
     ) -> Result<Arc<Self>> {
         let (save, rx) = mpsc::sync_channel(1);
-        let notifications = Arc::new(Notifications::default());
+        let service = Service::new(paths);
+        let notifications = Arc::new(Notifications::new(service.language.clone()));
         let alerts = notifications.clone();
         let host = Arc::new(Self {
-            service: Service::new(paths).with_goal_listener(move |goal| alerts.show_goal(goal)),
+            service: service.with_goal_listener(move |goal| alerts.show_goal(goal)),
             notifications,
             prefs: Mutex::default(),
             options,
@@ -165,6 +166,7 @@ impl Host {
                 "displayName": workspace.text("displayName")?,
                 "theme": theme,
                 "sidebarDancer": workspace.text("sidebarDancer")? != "0",
+                "language": workspace.text("language")?,
                 "minimized": false,
                 "device": workspace.text("device")?,
                 "deviceAddress": workspace.text("deviceAddress")?,
@@ -196,6 +198,24 @@ impl Host {
                         .context("Invalid sidebar preference")?;
                     w.save(&[("sidebarDancer", if enabled { "1" } else { "0" })])?;
                     return Ok(enabled.into());
+                }
+                "loadLanguage" | "setLanguage" => {
+                    let preference = if cmd == "setLanguage" {
+                        text(data, "language")?
+                    } else {
+                        ""
+                    };
+                    let code = if preference.is_empty() {
+                        text(data, "resolved")?
+                    } else {
+                        preference
+                    };
+                    let language = Language::from_code(code).context("Unsupported language")?;
+                    if cmd == "setLanguage" {
+                        w.save(&[("language", preference)])?;
+                    }
+                    self.service.language.set(language);
+                    return Ok(language.json().into());
                 }
                 "theme" => {
                     let name = text(data, "preference")?;
@@ -396,8 +416,10 @@ mod tests {
         assert!(init["profile"].is_null());
         assert_eq!(init["theme"], "dark");
         assert_eq!(init["sidebarDancer"], true);
+        assert_eq!(init["language"], "");
         host.request("saveDisplayName", json!({"displayName":"  Riley "}))?;
         host.request("setSidebarDancer", json!({"enabled":false}))?;
+        host.request("setLanguage", json!({"language":"pt-BR"}))?;
         host.request("theme", json!({"preference":"ember","resolved":"ember"}))?;
         host.request("rememberDevice", json!({"device":"test-01"}))?;
         host.request("remember", json!({"name":"Original","profile":"fps=20"}))?;
@@ -417,7 +439,8 @@ mod tests {
                 "rosterTag": null,
                 "minimized": false,
                 "theme": "ember",
-                "sidebarDancer": false
+                "sidebarDancer": false,
+                "language": "pt-BR"
             })
         );
         host.request("remember", json!({"name":"Change","profile":"fps=30"}))?;
@@ -439,6 +462,17 @@ mod tests {
                 .is_err()
         );
         assert!(host.request("unknown", json!({})).is_err());
+        host.request("setLanguage", json!({"language":"fr"}))?;
+        for language in [json!("xx"), Value::Null, json!(false)] {
+            assert!(
+                host.request("setLanguage", json!({"language":language}))
+                    .is_err()
+            );
+        }
+        assert_eq!(host.request("init", json!({}))?["language"], "fr");
+        host.request("setLanguage", json!({"language":"","resolved":"ko"}))?;
+        assert_eq!(host.request("init", json!({}))?["language"], "");
+        assert_eq!(host.service.language.get().code(), "ko");
         host.request("saveProfile", json!({"name":"Working","profile":"fps=10"}))?;
         assert!(
             host.close(

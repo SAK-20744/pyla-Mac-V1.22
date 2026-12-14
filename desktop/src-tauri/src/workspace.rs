@@ -18,6 +18,7 @@ fn accepted(key: &str, value: &str) -> bool {
         "displayName" => 48,
         "fileDirectory" => 32768,
         "theme" => 32,
+        "language" => return crate::language::supported(value),
         "sidebarDancer"
         | "discordGoalAlerts"
         | "discordFailureAlerts"
