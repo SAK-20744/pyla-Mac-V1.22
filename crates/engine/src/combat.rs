@@ -248,12 +248,12 @@ impl Combat {
                 return Ok(self.idle());
             };
             self.supers.cast(touch, self.points[ability], tick, aim)?;
-        } else if matches!(ability, "attack" | "pass") {
+        } else if matches!(ability, "attack" | "pass" | "shoot") {
             touch.tap(attack, decision.aim)?;
         } else {
             touch.tap(self.points[ability], None)?;
         }
-        if !matches!(ability, "attack" | "pass") {
+        if !matches!(ability, "attack" | "pass" | "shoot") {
             self.cooldowns.insert(
                 ability,
                 now + if ability == "super" {

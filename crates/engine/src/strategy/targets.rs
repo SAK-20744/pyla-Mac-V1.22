@@ -225,7 +225,7 @@ impl<'a> Scene<'a> {
         for ally in self.objects.iter().filter(|o| o.label == "teammate") {
             let [dx, dy] = self.offset(ally.point);
             let d = dx.hypot(dy);
-            if !(0.12..=0.34).contains(&d) {
+            if !(0.12..=0.34).contains(&d) || dy > -0.045 {
                 continue;
             }
             let space = enemies

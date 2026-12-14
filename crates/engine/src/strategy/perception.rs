@@ -127,7 +127,7 @@ fn associate(
 
 // A green strip followed by a dark empty segment, bounded by dark edges.
 // Require agreement on multiple rows to avoid reading a name or a bush.
-fn health(f: &Frame, [px, py]: Point) -> Option<f64> {
+pub(super) fn health(f: &Frame, [px, py]: Point) -> Option<f64> {
     let h = f.h as f64;
     let x = (px * h) as usize;
     let y = (py * h) as usize;

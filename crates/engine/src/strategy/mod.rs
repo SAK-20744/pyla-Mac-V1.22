@@ -1,3 +1,4 @@
+mod ball;
 mod gas;
 mod grid;
 mod motion;
@@ -520,9 +521,20 @@ impl Strategy {
                 && !objects
                     .iter()
                     .any(|o| o.label == "ball" && scene.distance(o.point) > 0.11);
+        let mut finish = None;
         if glow {
             self.possession = Some(stamp);
-            if let Some(aim) = scene.pass() {
+            match ball::play(&scene, tick) {
+                ball::Play::Shoot(p) => {
+                    self.target = None;
+                    return Ok(ball::shot(&scene, p));
+                }
+                ball::Play::Carry(p) => finish = Some(p),
+                ball::Play::Regular => (),
+            }
+            if finish.is_none()
+                && let Some(aim) = scene.pass()
+            {
                 self.target = None;
                 return Ok(Decision {
                     reason: "Passing to an ally".into(),
@@ -711,6 +723,9 @@ impl Strategy {
             holding,
             objective.as_ref(),
         );
+        if let Some(p) = finish {
+            dest = Destination(p, "Walking into goal");
+        }
         if recovering && !retreat {
             dest = Destination(pos, "Recovering health");
             decision.direction = None;
@@ -725,6 +740,7 @@ impl Strategy {
             decision.target_label = None;
         }
         if !recovering
+            && finish.is_none()
             && dest.1 != "Guarding position"
             && self.movement.stalled(&grid, pos, now, retreat)
         {

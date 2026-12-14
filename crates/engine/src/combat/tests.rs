@@ -142,8 +142,8 @@ fn a_charge_tracks_the_latest_target_and_expires_without_a_heartbeat() -> Result
 fn a_pass_never_charges_and_boxes_do_not_spend_abilities() -> Result<()> {
     let settings = Settings::default();
     let frame = Frame::bgr(24, 16, [0, 255, 0].repeat(24 * 16))?;
-    for target in ["box", "enemy_spawnable", "ball"] {
-        let passing = target == "ball";
+    for target in ["box", "enemy_spawnable", "ball", "goal"] {
+        let passing = matches!(target, "ball" | "goal");
         let entry = Entry {
             hold_seconds: if passing { 1. } else { 0. },
             ..Default::default()
@@ -153,7 +153,11 @@ fn a_pass_never_charges_and_boxes_do_not_spend_abilities() -> Result<()> {
         let d = Decision {
             holding_ball: passing,
             target_label: Some(target),
-            ability: Some(if passing { "pass" } else { "attack" }),
+            ability: Some(match target {
+                "ball" => "pass",
+                "goal" => "shoot",
+                _ => "attack",
+            }),
             ..action()
         };
         let mut control = Combat::new(&settings.controls);
