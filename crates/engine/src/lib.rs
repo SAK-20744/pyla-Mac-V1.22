@@ -13,6 +13,7 @@ pub mod menu;
 pub mod ocr;
 pub mod overlay;
 pub mod paths;
+pub mod pyla;
 pub mod recording;
 pub mod replay;
 pub mod runtime;
