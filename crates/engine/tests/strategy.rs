@@ -427,3 +427,32 @@ fn delay_changes_lead_but_not_untracked_aim() -> anyhow::Result<()> {
     assert!(d[1] > b[1]);
     Ok(())
 }
+
+#[test]
+fn trio_support_keeps_firing_without_following_into_danger() -> anyhow::Result<()> {
+    let mut trio = Duo::new()?;
+    trio.settings.game_mode = "trio_showdown".into();
+    let enemy = ("enemy", 0.74);
+    let ally = ("teammate", 0.68);
+    let cube = ("power_cube", 0.65);
+    let fight = trio.tick(1., &[enemy, ally, cube])?;
+    assert_eq!(fight.reason, "Moving and firing");
+    assert_eq!(fight.ability, Some("attack"));
+    let regroup = trio.tick(1.1, &[enemy, ("teammate", 0.28)])?;
+    assert_eq!(regroup.reason, "Moving toward an ally");
+    let safe = trio.tick(1.2, &[enemy, cube, ("power_cube", 0.3)])?;
+    assert_eq!(safe.reason, "power_cube");
+    assert!(safe.direction.unwrap()[0] < 0.);
+    Ok(())
+}
+
+#[test]
+fn support_abandons_a_remembered_cube_when_the_lane_becomes_exposed() -> anyhow::Result<()> {
+    let mut duo = Duo::new()?;
+    let pickup = duo.tick(1., &[("power_cube", 0.65)])?;
+    assert_eq!(pickup.reason, "power_cube");
+    let fight = duo.tick(1.1, &[("enemy", 0.74)])?;
+    assert_eq!(fight.reason, "Moving and firing");
+    assert_eq!(fight.ability, Some("attack"));
+    Ok(())
+}
