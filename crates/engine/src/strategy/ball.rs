@@ -18,7 +18,8 @@ fn detect(frame: &Frame, player_y: f64) -> Option<Mouth> {
         return None;
     }
     let px = |n: usize| (n * h + 180) / 360;
-    let bottom = (player_y * 360.) as usize;
+    // Each search row spans two pixels. The mouth is ten pixels below it.
+    let bottom = (player_y * 180. - 5.).ceil() as usize;
     for row in (10..bottom.min(88)).rev() {
         let y = px(row * 2);
         for shift in [8, 6, 10, 4, 12, 2, 14, 0, 16] {
