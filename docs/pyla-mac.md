@@ -8,7 +8,7 @@ Download the [latest Apple Silicon ZIP](https://github.com/SAK-20744/pyla-Mac-V1
 
 ### Verify motion and session diagnostics
 
-These changes are included beginning with build a78f8c3d66fd. In Playstyles choose Support. Select Duo or Trio Showdown explicitly, set a positive retreat range on the brawler and use a friendly match. For Spike, try 0.33 retreat, 0.4537 attack range and 0.48 projectile speed. Test a clear lane with one opponent approaching, then moving away. Look for earlier retreat with continued attacks when a clear shot exists. A missing detection should break the motion track.
+The initial approach prediction and log diagnostics shipped in a78f8c3d66fd. The tracking controls below require a newer build. In Playstyles choose Support. Select Duo or Trio Showdown explicitly, set a positive retreat range on the brawler and use a friendly match. For Spike, try 0.33 retreat, 0.4537 attack range and 0.48 projectile speed. Test a clear lane with one opponent approaching, then moving away. Look for earlier retreat with continued attacks when a clear shot exists. A missing detection should break the motion track.
 
 The Rust engine estimates relative velocity from two observations 25–200 ms apart. It predicts the closest approach over the next 180 ms, using the configured retreat range as the safety radius. The calculation uses the same constant-velocity model as tools/motion_simulation.py. It evaluates the minimum directly to avoid allocating a list of samples each frame. Nearby enemies changing places can confuse association. This estimates enemy proximity and does not track incoming projectiles.
 
@@ -68,7 +68,7 @@ Without an import, set `PROFILE="$PWD/profile.toml"`. A converted profile is a n
 | Source file | Imported values |
 | --- | --- |
 | general_config.toml | Numeric max FPS and threads, duration, package. Auto retains Alyp defaults. |
-| bot_config.toml | Entity and gamemode confidence, play again on win |
+| bot_config.toml | Entity and gamemode confidence, play again on win, minimum attack delay, read_badges and explicit projectile detection off |
 | buttons_config.toml | Five gameplay buttons normalized from 1920 × 1080 |
 | time_thresholds.toml | Frozen screen and no-detection restart intervals in whole seconds |
 | debug_settings.toml | Mbps converted to bits/s, Showdown exit, auto/CPU/Core ML provider names in lowercase |
@@ -135,7 +135,7 @@ The objective threshold is applied during the existing decoding pass, including 
 | Desktop JS, HTML, CSS and translations | Native Alyp settings and benchmark views expose separate thresholds, frame budget misses and longest capture gap. The Windows UI, localization catalog and live touch-delay test are not ported. |
 | Lobby, button, time and debug files | Only the table above is converted. Alyp retains its own templates, HUD crops, terrain cadence, capture backend and controls. A Windows MuMu switch does not enable a macOS plugin. |
 | History, roster, instance, usage and webhook files | The CSV contains a header without sample matches. Alyp retains its own history, catalog, queue import and storage. Account identifiers, service settings, webhook values and telemetry are excluded. |
-| Playstyles and skeleton | The isolated worker exposes objective ground points, indicator tips and bush membership using Alyp's existing geometry. Point lists are nearest first. Script option lookups can use script defaults. There is no option editor or automatic import of a selected script. |
+| Playstyles and skeleton | The isolated worker exposes objective ground points, indicator tips and bush membership using Alyp's existing geometry. Point lists are nearest first. Script options can be overridden in the profile. There is no option editor or automatic import of a selected script. |
 | Windows executables, Python extensions, DLLs, launcher and opaque binaries | Inventory only. These are not Mac dependencies. The supplied material does not provide the full backend source, documented binary mapping, projectile model contract or proprietary service implementation. No payloads were unpacked into this project. |
 
 Keep the original distribution outside the repository. Use the ignored pyla-local directory only for temporary local work. Never stage private profiles, logs, screenshots, models, scripts or tokens. The checked-in helpers.pyla is Alyp's existing worker code, separate from imported user scripts.
@@ -146,17 +146,9 @@ The Linux checks used a supplied settings directory, the repository training ima
 
 A separate 12-frame CPU pan test reused terrain nine times. On those nine frames the cached masks differed from full recomputation by up to 6.21% of pixels. Simulated controls agreed on all twelve frames. Keep the existing cache settings until evaluated on moving gameplay.
 
-All seven reference scripts compiled. With the local roster enabled and Colt selected, TacticalMac completed a one-frame CPU replay of the training fixture. The six other styles stopped at the following missing calls. These are the first observed failures, not exhaustive dependency lists.
+The local script checks use the seven privately supplied styles. An encounter test passes 15 simulated updates to each script with a moving enemy, an ally, a power cube, a box and an empty frame. It checks that the worker can run those paths. It cannot establish tactical equivalence, win rate or coverage of every script branch. Private styles and profiles are excluded from releases.
 
-| Style | First missing call on the training image |
-| --- | --- |
-| Universal Smart v5 and Follower | ball_kick_point |
-| Tactical, Bush Camper and Corner Camper | world_point |
-| Showdown Survivor | escape_poison_gas |
-
-Other gaps include world projection, path planning, projectile tracking, HUD identity data and per-style option overrides. Do not rely on those scripts for live play. Use built-in styles until a script passes offline replay. The skeleton specifies interfaces and contains placeholders. It lacks the full implementation.
-
-A native macOS package, Core ML, real MuMu capture, input timing, sustained FPS and end-to-end gameplay remain local acceptance checks. A short real recording with visible objectives and an anonymized history sample would allow more representative regression tests.
+Real MuMu capture, input timing, sustained FPS and end-to-end gameplay remain local acceptance checks. A short real recording with visible objectives and an anonymized history sample would allow more representative regression tests.
 
 ## Why two bots can see the same scene and play differently
 
@@ -167,15 +159,35 @@ The supplied bot settings selected Universal Smart v5. Tactical is a separate ex
 | Two opponents in reach | Prioritize clear shots by class, then distance. Enemy brawlers precede summons and boxes. | Starts with proximity and whether the target can be hit. | With health reads, prioritize opponents that can be finished, then weigh remaining HP and distance. |
 | Enemy runs sideways | Direct aim by default. A positive projectile speed enables a constant-velocity intercept for a plausible match to the previous target, 10–250 ms apart. Reject blocked or out-of-range leads. | Predictive aim defaults off. When enabled, estimate both positions at launch, lead the target, check walls and choose manual aim or auto-aim. | Predictive aim defaults on. Recalculate after an ability and favor a tap during a dodge because the planned movement has changed. |
 | Enemy closes in | Retreat range is configurable. Without an override, ordinary styles use 45% of reach and Survive uses 70%. The planner accounts for nearby threats. | Uses separate distance bands for assassins, tanks, snipers, throwers and other ranged brawlers. The sniper band is 35–75% of range. | Adjust spacing based on the opponent's reach and the health balance of the fight. |
-| Low health | Retreat is driven by proximity and terrain. No comparable health-based regeneration state in the native selector. | Archetype and spacing rules remain central. | With reliable badge data, default retreat at 40% HP and recovery at 80%. Can stop shooting to regenerate and seek cover. |
+| Low health | Duo and Trio Support use estimated player health in addition to proximity and terrain. | Archetype and spacing rules remain central. | With reliable badge data, default retreat at 40% HP and recovery at 80%. Can stop shooting to regenerate and seek cover. |
 | Wall or gas ahead | Terrain grid, path search, gas clearance and a color fallback for Showdown. A safe route can override script movement. | Ask the backend for a gas escape path before normal movement. Try alternate directions when blocked. | Can override even a planned gas escape briefly to avoid an immediate hit. |
-| Incoming shot | Obstacle avoidance and backing away do not track incoming shots. | Timed lateral movement is available as a fallback. | With projectile tracks, evaluate the planned move, standing still and 16 directions over 0.8 seconds at 25 ms intervals. Account for wall stops and uncertain trajectories. Retain a dodge to avoid rapid switches. |
+| Incoming shot | Optional red-highlight tracking checks for collision and clear side steps. | Timed lateral movement is available as a fallback. | With projectile tracks, evaluate the planned move, standing still and 16 directions over 0.8 seconds at 25 ms intervals. Account for wall stops and uncertain trajectories. Retain a dodge to avoid rapid switches. |
 
-The supplied configuration sets projectile detection to off. The three ONNX class lists contain no incoming-shot class. A brawler's outgoing projectile speed alone cannot provide an incoming track. The supplied configuration also requests a 0.5-second minimum attack delay. Alyp uses a 0.28-second ordinary action gate and separate hold and ability handling. These timings do not establish actual shots per second.
+The supplied configuration sets projectile detection to off. The three ONNX class lists contain no incoming-shot class. A brawler's outgoing projectile speed alone cannot provide an incoming track. The supplied configuration also requests a 0.5-second minimum attack delay. Alyp defaults to a 0.28-second ordinary attack gate and separate hold and ability handling. These timings do not establish actual shots per second.
 
-The script bridge remains a separate constraint. Alyp passes action names to native combat and uses its own aim direction. Pyla scripts can supply explicit relative aim coordinates. The current helper does not implement those arguments. Alyp measures many distances relative to the viewport or in reference pixels. The supplied API also describes perspective-aware ground tiles and persistent map coordinates. Directly copying constants between these units would change spacing.
+The worker accepts absolute and relative aim coordinates and sends normalized per-action directions to native combat. Alyp measures many distances relative to the viewport or in reference pixels. The supplied API also describes perspective-aware ground tiles and persistent map coordinates. Directly copying constants between these units would change spacing.
 
 See the native [selector](../crates/engine/src/strategy/targets.rs), [movement planner](../crates/engine/src/strategy/mod.rs), [combat dispatcher](../crates/engine/src/combat.rs) and [worker helpers](../crates/playstyle/src/helpers.pyla).
+
+## Tracking and playstyle compatibility
+
+Use Settings → Device & performance → Advanced performance. Save and restart the session. Begin with a friendly match and keep the same map and brawler when comparing settings.
+
+- With Support and explicit Duo or Trio Showdown, test a strafing opponent while the camera scrolls. The tracker matches up to 32 enemies and uses sparse image translation to estimate the camera shift. A textureless field, abrupt cut or overlapping targets can cause wrong matches. Tracking resets after gaps over 250 ms.
+- Enter a positive projectile speed in screen heights per second to enable native lead. Aim delay adds 0–250 ms to the capture age estimate (age capped at 150 ms). Start at zero. Increasing delay can cause overshoot. This is not automatic touch latency calibration.
+- A narrow green strip with a dark remainder above the player supplies an estimated health fraction. Support enters recovery below 40% after at least 40 ms of sustained readings, backs away from nearby threats and can hold fire when clear. It exits at 80% or on a missing reading. Check for false positives near green effects. Disable Read health bars to compare.
+- Experimental projectile tracking defaults off. Enable it for a controlled test with straight red shots in an open lane and then behind a wall. A compact red highlight must persist for three observations, move consistently and approach within the next half second for a native dodge. The planner checks the two perpendicular directions against walls, water and gas. The detector can confuse red effects with enemies and miss other colors or arcs. The supplied models have no projectile class. This heuristic cannot establish team or shooter identity. Imported styles decide how to use tracks.
+- The advanced tracker runs for Showdown Support, imported styles, or when projectile dodge or extra delay is enabled. Native gas escape takes precedence. Other built-in styles keep the original targeting path at default settings.
+
+Import a trusted local .pyla file from Playstyles. To supply overrides, add a table for the exact imported name to your private profile. Example for an imported style named Example:
+
+```toml
+[pyla_options."Example"]
+aimbot = true
+tile_units = true
+```
+
+Only scalar overrides are supported. The worker infers tile-based scripts from their navigation calls unless overridden. It uses the existing 1080-high coordinate system and an approximate 54-pixel tile. Movement speed defaults to 720 game units per second if the optional roster is absent. The existing Rust route planner answers movement and gas queries. The optional gas margin is approximate and uses the native clearance field. World coordinates integrate visible translation. Absolute map origin, perspective calibration, exact corner localization, full badge OCR, enemy health and identity, ammo and the Windows detector remain unverified or unavailable. Scripts using those features may behave differently or exceed the sandbox time limit.
 
 ## Spike Duo movement test
 
