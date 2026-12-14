@@ -1,0 +1,18 @@
+# Select Spike and Duo Showdown before starting.
+# Absolute trophy target with a 30-minute session limit.
+game_mode = "duo_showdown"
+minutes = 30
+provider = "auto"
+combat_fps = 20
+confidence = 0.7
+default_playstyle = "support"
+play_again_on_win = false
+
+[[queue]]
+brawler = "Spike"
+trophies = 1000
+reach = 0.4537
+super_reach = 0.4537
+super_lob = true
+retreat_range = 0.33
+projectile_speed = 0.48

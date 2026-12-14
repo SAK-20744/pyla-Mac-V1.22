@@ -1,0 +1,18 @@
+# Select Shelly and Solo Showdown before starting.
+# Absolute trophy target with a 30-minute session limit.
+game_mode = "solo_showdown"
+minutes = 30
+provider = "auto"
+combat_fps = 20
+confidence = 0.7
+default_playstyle = "balanced"
+play_again_on_win = false
+
+[[queue]]
+brawler = "Shelly"
+trophies = 2000
+reach = 0.4537
+super_reach = 0.4537
+super_lob = true
+retreat_range = 0.15
+projectile_speed = 0.0

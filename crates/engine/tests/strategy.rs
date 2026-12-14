@@ -142,3 +142,71 @@ fn reference_strategy() -> anyhow::Result<()> {
     assert_eq!(mismatch, 0);
     Ok(())
 }
+
+#[test]
+fn spike_duo_profile_regroups_and_leads_crossing_targets() -> anyhow::Result<()> {
+    let duo = Settings::parse(include_str!("../../../profiles/spike-duo-1000.toml"))?;
+    let mut balanced = duo.clone();
+    balanced.queue[0].style = "balanced".into();
+    balanced.queue[0].retreat_range = 0.2787;
+    balanced.queue[0].projectile_speed = 0.;
+    let frame = Frame::bgr(640, 360, vec![0; 640 * 360 * 3])?;
+    let map = Terrain {
+        w: 256,
+        h: 144,
+        data: Arc::new(vec![0; 256 * 144]),
+    };
+    let actor = |label, point| Detection {
+        label,
+        point,
+        score: 1.,
+        bounds: [0.; 4],
+    };
+    let decide = |s: &Settings, strategy: &mut Strategy, x: f64, y: f64, now: f64, ally: bool| {
+        let objects = [
+            actor("player", [0.5, 0.5]),
+            actor("enemy", [x, y]),
+            actor("teammate", [0.25, 0.5]),
+        ];
+        strategy.decide(&Tick {
+            frame: &frame,
+            objects: &objects[..if ally { 3 } else { 2 }],
+            terrain: Some(&map),
+            entry: &s.queue[0],
+            settings: s,
+            now,
+            captured_at: now,
+            showdown: true,
+            ball: false,
+        })
+    };
+    let mut stock = Strategy::default();
+    let mut trial = Strategy::default();
+    assert_eq!(
+        decide(&balanced, &mut stock, 0.85, 0.5, 1., true)?.reason,
+        "Closing distance"
+    );
+    assert_eq!(
+        decide(&duo, &mut trial, 0.85, 0.5, 1., true)?.reason,
+        "Moving toward an ally"
+    );
+    assert_eq!(
+        decide(&balanced, &mut stock, 0.68, 0.5, 2., false)?.reason,
+        "Moving and firing"
+    );
+    assert_eq!(
+        decide(&duo, &mut trial, 0.68, 0.5, 2., false)?.reason,
+        "Backing away"
+    );
+    for (s, engine) in [(&balanced, &mut stock), (&duo, &mut trial)] {
+        decide(s, engine, 0.7, 0.5, 3., false)?;
+    }
+    let direct = decide(&balanced, &mut stock, 0.7, 0.51, 3.1, false)?
+        .aim
+        .unwrap();
+    let lead = decide(&duo, &mut trial, 0.7, 0.51, 3.1, false)?
+        .aim
+        .unwrap();
+    assert!(lead[1] > direct[1] && lead[0] > 0.);
+    Ok(())
+}
