@@ -463,7 +463,10 @@ fn water_route_changes_with_the_active_brawler_on_the_same_frame() -> anyhow::Re
     for row in Arc::make_mut(&mut duo.terrain.data).chunks_mut(256) {
         row[150..170].fill(4);
     }
-    for (i, name) in ["Spike", "Eve", "Spike", "Alli", "Wendy"].iter().enumerate() {
+    for (i, name) in ["Spike", "Eve", "Spike", "Alli", "Wendy"]
+        .iter()
+        .enumerate()
+    {
         duo.settings.queue[0].brawler = (*name).into();
         let result = duo.tick(1. + i as f64, &[("power_cube", 0.75)])?;
         if *name == "Spike" {
@@ -511,7 +514,10 @@ fn native_spike_super_drags_to_the_target_across_a_wall_in_landscape() -> anyhow
         assert!(decision.aim.is_none());
         let mut touch = SimulatedTouch::default();
         let mut combat = Combat::new(&duo.settings.controls);
-        assert_eq!(combat.apply(&mut touch, &decision, &tick, || true)?, "super");
+        assert_eq!(
+            combat.apply(&mut touch, &decision, &tick, || true)?,
+            "super"
+        );
         let cast = touch.actions.last().unwrap();
         assert_eq!(cast["ms"], 72);
         assert_eq!(cast["swipe"][0], json!([x, y]));
