@@ -207,6 +207,7 @@ pub struct Settings {
     pub player_tag: String,
     pub game_mode: String,
     pub pyla_styles: BTreeMap<String, String>,
+    pub smooth_movement: bool,
     pub custom_priorities: [String; 5],
     #[serde(skip_serializing_if = "Option::is_none")]
     pub default_playstyle: Option<String>,
@@ -249,6 +250,7 @@ impl Default for Settings {
             player_tag: String::new(),
             game_mode: "auto".into(),
             pyla_styles: BTreeMap::new(),
+            smooth_movement: true,
             custom_priorities: PRIORITIES.map(String::from),
             default_playstyle: None,
             brawler_playstyles: BTreeMap::new(),
