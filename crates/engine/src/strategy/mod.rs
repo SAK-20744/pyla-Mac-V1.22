@@ -119,6 +119,37 @@ fn team_support(tick: &Tick) -> bool {
         )
 }
 
+// Screen-height coordinates. Check the whole direct approach, including
+// enemies between us and a teammate who has already crossed their lane.
+fn crosses_danger([x, y]: Point, [ex, ey]: Point, radius: f64) -> bool {
+    let length2 = x * x + y * y;
+    let dot = x * ex + y * ey;
+    if length2 <= 1e-10 || dot <= 0. {
+        return false;
+    }
+    let t = (dot / length2).min(1.);
+    let dx = ex - t * x;
+    let dy = ey - t * y;
+    dx * dx + dy * dy < radius * radius
+}
+
+fn exposed_approach(scene: &Scene, tick: &Tick, goal: Point) -> bool {
+    if !team_support(tick) {
+        return false;
+    }
+    let radius = if tick.entry.retreat_range > 0. {
+        tick.entry.retreat_range
+    } else {
+        tick.entry.reach * 0.45
+    };
+    let offset = scene.offset(goal);
+    scene.objects.iter().any(|enemy| {
+        enemy.label == "enemy"
+            && crosses_danger(offset, scene.offset(enemy.point), radius)
+            && scene.mask.clear(scene.player.point, enemy.point, false)
+    })
+}
+
 impl Objective {
     // Only bridge brief detector gaps. Never renew a remembered point without
     // a real detection, or carry it through a new threat or a changed route.
@@ -141,11 +172,16 @@ impl Objective {
         })
     }
 
-    fn choose(scene: &Scene, planner: &mut Planner, origin: Cell) -> Option<Self> {
+    fn choose(scene: &Scene, planner: &mut Planner, origin: Cell, tick: &Tick) -> Option<Self> {
         let contact = scene.contact();
         let mut points = std::collections::BTreeMap::new();
         for obj in scene.objects {
-            if obj.label == "power_cube" || obj.label == "ball" && contact.is_none() {
+            let collect = match obj.label {
+                "power_cube" => !exposed_approach(scene, tick, obj.point),
+                "ball" => contact.is_none(),
+                _ => false,
+            };
+            if collect {
                 let cell = planner.grid.cell(obj.point);
                 if cell != origin {
                     points.insert(cell, obj);
@@ -267,6 +303,7 @@ fn choose_destination(
         targets
             .ally
             .filter(|o| scene.distance(o.point) > min)
+            .filter(|o| !exposed_approach(scene, tick, o.point))
             .map(|o| Destination(o.point, "Moving toward an ally"))
     };
     let collect = objective.map(|goal| {
@@ -642,7 +679,7 @@ impl Strategy {
             return Ok(decision);
         }
         let objective = if !holding && !retreat && gas.is_none() {
-            let visible = Objective::choose(&scene, planner, origin);
+            let visible = Objective::choose(&scene, planner, origin, tick);
             if !team_support(tick) {
                 visible
             } else if let Some(goal) = visible {
@@ -655,6 +692,7 @@ impl Strategy {
             } else if let Some((point, seen)) = previous_cube
                 && (0.0..=0.25).contains(&(stamp - seen))
                 && !objects.iter().any(|o| o.label == "power_cube")
+                && !exposed_approach(&scene, tick, point)
                 && let Some(goal) = Objective::resume_cube(&scene, planner, origin, point)
             {
                 self.cube = previous_cube;
@@ -739,5 +777,21 @@ impl Strategy {
         decision.reason = dest.1.into();
         decision.path = path.iter().map(|&p| grid.center(p)).collect();
         Ok(decision)
+    }
+}
+
+#[cfg(test)]
+mod approach_tests {
+    use super::crosses_danger;
+
+    #[test]
+    fn check_approach_in_screen_heights() {
+        let goal = [0.4, 0.3];
+        assert!(crosses_danger(goal, [0.2, 0.15], 0.1));
+        assert!(crosses_danger(goal, [0.44, 0.33], 0.1));
+        assert!(!crosses_danger(goal, [0.64, 0.48], 0.1));
+        assert!(!crosses_danger(goal, [-0.04, -0.03], 0.1));
+        assert!(!crosses_danger(goal, [0.3, 0.], 0.1));
+        assert!(!crosses_danger([0., 0.], [0.01, 0.], 0.1));
     }
 }
