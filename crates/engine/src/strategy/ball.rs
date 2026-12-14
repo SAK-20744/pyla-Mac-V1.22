@@ -8,64 +8,54 @@ struct Mouth {
     width: f64,
 }
 
-// Look for a broad red crossbar above the carrier. Require agreement on
-// multiple scanlines and ignore the score strip and the side controls.
+// The opponent's goal in the recorded arena has a pale upward chevron
+// between two red strips. Sample in units of a 360px-high viewport, from
+// the carrier toward the top, so the front row wins over the spawn row.
 fn detect(frame: &Frame, player_y: f64) -> Option<Mouth> {
     let h = frame.h;
     let w = frame.w;
     if h < 120 || w < h {
         return None;
     }
-    let step = (h / 240).max(1);
-    let mut last = None;
-    let bottom = (player_y.min(0.55) * h as f64) as usize;
-    for y in (h / 12..bottom).step_by(step).rev() {
-        let row = frame.row(y);
-        let mut start = 0;
-        let mut count = 0;
-        let mut end = 0;
-        for x in (w / 6..5 * w / 6).step_by(step) {
-            let [b, g, r] = [row[x * 3], row[x * 3 + 1], row[x * 3 + 2]];
-            if !red(b, g, r) {
+    let px = |n: usize| (n * h + 180) / 360;
+    let bottom = (player_y * 360.) as usize;
+    for row in (10..bottom.min(88)).rev() {
+        let y = px(row * 2);
+        for shift in [8, 6, 10, 4, 12, 2, 14, 0, 16] {
+            let x = w / 2 + px(shift) - px(8);
+            let sample = |dx: usize, sy: usize| {
+                let i = 3 * (x + px(dx) - px(18));
+                let line = frame.row(sy);
+                [line[i + 2] as i32, line[i + 1] as i32, line[i] as i32]
+            };
+            let mut light = 0usize;
+            for dx in (0usize..=36).step_by(6) {
+                let [r, g, b] = sample(dx, y + px(dx.abs_diff(18) / 3));
+                if r >= 142 && g >= 105 && g < b + 100 && b >= 40 && r > b + 25 && r >= g + 10 {
+                    light += 1;
+                }
+            }
+            if light < 4 {
                 continue;
             }
-            if x - end > step * 3 || count == 0 {
-                start = x;
-                count = 0;
+            let mut red = 0;
+            for sy in [y - px(13), y + px(13)] {
+                for dx in (0..=36).step_by(9) {
+                    let [r, g, b] = sample(dx, sy);
+                    if r >= 88 && r >= g + 40 && r >= b + 26 && g <= 105 {
+                        red += 1;
+                    }
+                }
             }
-            end = x;
-            count += 1;
-            let width = end - start;
-            if width < h / 5 || width > h / 2 || count * step * 4 < width * 3 {
-                continue;
-            }
-            // Finish measuring the run before estimating its midpoint.
-            let more = (1..=3).any(|i| {
-                let p = (x + i * step) * 3;
-                p + 2 < row.len() && red(row[p], row[p + 1], row[p + 2])
-            });
-            if more {
-                continue;
-            }
-            let cx = (start + end) / 2;
-            if let Some((prev, py)) = last
-                && cx.abs_diff(prev) < h / 35
-                && py > y
-                && py - y <= step * 2
-            {
+            if red >= 6 && light + red >= 12 + shift.abs_diff(8).div_ceil(4) {
                 return Some(Mouth {
-                    center: [cx as f64 / w as f64, py as f64 / h as f64],
-                    width: width as f64 / w as f64,
+                    center: [x as f64 / w as f64, (y + px(10)) as f64 / h as f64],
+                    width: 0.15 * h as f64 / w as f64,
                 });
             }
-            last = Some((cx, y));
         }
     }
     None
-}
-
-fn red(b: u8, g: u8, r: u8) -> bool {
-    r >= 155 && g <= r.saturating_sub(58) && b <= r.saturating_sub(44)
 }
 
 fn open(scene: &Scene, goal: Point) -> bool {
@@ -152,20 +142,24 @@ mod tests {
     }
 
     #[test]
-    fn ignore_a_single_red_line_and_locate_an_offset_goal() -> anyhow::Result<()> {
+    fn distinguish_goal_from_a_red_wall_and_scoreboard() -> anyhow::Result<()> {
         let mut pixels = vec![0; 640 * 360 * 3];
-        for y in [100, 101] {
-            for x in 300..=420 {
-                pixels[(y * 640 + x) * 3 + 2] = 230;
-            }
-            let frame = Frame::bgr(640, 360, pixels.clone())?;
-            let goal = detect(&frame, 0.5);
-            if y == 100 {
-                assert!(goal.is_none());
-            } else {
-                assert_eq!(goal.unwrap().center, [360. / 640., 101. / 360.]);
+        for y in [87, 113] {
+            for x in 300..=340 {
+                pixels[(y * 640 + x) * 3 + 2] = 200;
             }
         }
+        let wall = Frame::bgr(640, 360, pixels.clone())?;
+        assert!(detect(&wall, 0.5).is_none());
+        for x in 302usize..=338 {
+            let y = 100 + x.abs_diff(320) / 3;
+            let i = (y * 640 + x) * 3;
+            pixels[i..i + 3].copy_from_slice(&[70, 135, 180]);
+        }
+        let frame = Frame::bgr(640, 360, pixels)?;
+        assert!(detect(&frame, 0.2).is_none());
+        let goal = detect(&frame, 0.5).unwrap();
+        assert_eq!(goal.center, [0.5, 110. / 360.]);
         Ok(())
     }
 
