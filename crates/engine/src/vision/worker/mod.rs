@@ -59,6 +59,7 @@ struct Setup {
     buffer: String,
     provider: String,
     threads: usize,
+    objective_confidence: Option<f32>,
     half: bool,
     graph: bool,
     low_memory: bool,
@@ -112,6 +113,7 @@ impl Remote {
                 buffer: id.to_string(),
                 provider: options.provider.id().into(),
                 threads: options.threads,
+                objective_confidence: options.objective_confidence,
                 half: options.half,
                 graph: options.graph,
                 low_memory: options.low_memory,
@@ -258,6 +260,7 @@ fn serve(paths: &Paths) -> Result<()> {
     ensure!((1..=32).contains(&setup.threads), "Invalid thread budget");
     let settings = Settings {
         threads: setup.threads,
+        objective_confidence: setup.objective_confidence.map(f64::from),
         gpu_fp16: setup.half,
         low_memory_cpu: setup.low_memory,
         ..Settings::default()

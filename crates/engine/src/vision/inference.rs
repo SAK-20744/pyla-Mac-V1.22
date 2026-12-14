@@ -135,6 +135,7 @@ impl Inference for Native {
         if !battle_only {
             self.prepare()?;
         }
+        let objective_threshold = self.options.objective_confidence.unwrap_or(threshold);
         let shared = std::ptr::eq(image, objective);
         let parallel = paired
             && shared
@@ -162,7 +163,7 @@ impl Inference for Native {
             let input = &self.input;
             pool.in_place_scope(|scope| {
                 scope.spawn(|_| {
-                    extra = Some(objectives.pose(image, input, None, threshold));
+                    extra = Some(objectives.pose(image, input, None, objective_threshold));
                 });
                 entities.pose(image, input, None, threshold)
             })?
@@ -189,7 +190,7 @@ impl Inference for Native {
                     objective,
                     &self.input,
                     self.device.as_ref().map(Upload::tensor),
-                    threshold,
+                    objective_threshold,
                 )?
             };
             objects.extend(others);

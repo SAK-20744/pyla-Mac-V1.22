@@ -242,6 +242,11 @@ export function SettingsPanel({
               max: 0.99,
               step: 0.01,
             })}
+            {number("objective_confidence", "Objective confidence", doc.confidence ?? 0.7, {
+              min: 0.01,
+              max: 0.99,
+              step: 0.01,
+            })}
             {number("max_frame_age", "Maximum frame age (s)", 0.7, {
               min: 0.05,
               max: 5,

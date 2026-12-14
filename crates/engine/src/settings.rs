@@ -181,6 +181,8 @@ pub struct Settings {
     pub menu_fps: u32,
     pub minutes: f64,
     pub confidence: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub objective_confidence: Option<f64>,
     pub max_frame_age: f64,
     pub controls: Controls,
     pub queue: Vec<Entry>,
@@ -223,6 +225,7 @@ impl Default for Settings {
             menu_fps: 4,
             minutes: 0.,
             confidence: 0.7,
+            objective_confidence: None,
             max_frame_age: 0.7,
             controls: BUTTONS.map(String::from).into_iter().zip(POINTS).collect(),
             queue: vec![Entry::default()],
@@ -395,7 +398,8 @@ impl Settings {
             self.minutes.is_finite()
                 && self.minutes >= 0.
                 && self.confidence > 0.
-                && self.confidence < 1.,
+                && self.confidence < 1.
+                && self.objective_confidence.is_none_or(|v| v > 0. && v < 1.),
             "Invalid duration or confidence threshold"
         );
         ensure!(
