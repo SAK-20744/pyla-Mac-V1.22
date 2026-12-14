@@ -456,3 +456,68 @@ fn support_abandons_a_remembered_cube_when_the_lane_becomes_exposed() -> anyhow:
     assert_eq!(fight.ability, Some("attack"));
     Ok(())
 }
+
+#[test]
+fn water_route_changes_with_the_active_brawler_on_the_same_frame() -> anyhow::Result<()> {
+    let mut duo = Duo::new()?;
+    for row in Arc::make_mut(&mut duo.terrain.data).chunks_mut(256) {
+        row[150..170].fill(4);
+    }
+    for (i, name) in ["Spike", "Eve", "Spike", "Alli", "Wendy"].iter().enumerate() {
+        duo.settings.queue[0].brawler = (*name).into();
+        let result = duo.tick(1. + i as f64, &[("power_cube", 0.75)])?;
+        if *name == "Spike" {
+            assert_ne!(result.reason, "power_cube");
+        } else {
+            assert_eq!(result.reason, "power_cube", "{name}");
+            assert!(result.direction.unwrap()[0] > 0.99);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn native_spike_super_drags_to_the_target_across_a_wall_in_landscape() -> anyhow::Result<()> {
+    use alyp_engine::combat::{Combat, SimulatedTouch};
+    let mut duo = Duo::new()?;
+    duo.settings.queue[0].abilities = vec!["super".into()];
+    duo.frame = Frame::bgr(640, 360, [0, 255, 255].repeat(640 * 360))?;
+    for row in Arc::make_mut(&mut duo.terrain.data).chunks_mut(256) {
+        row[135..139].fill(1);
+    }
+    let entry = &duo.settings.queue[0];
+    let ratio = duo.frame.ratio();
+    let [x, y] = duo.settings.controls["super"];
+    for fraction in [0.25, 0.75] {
+        let dx = entry.super_reach * fraction / ratio;
+        let objects = [("player", 0.5), ("enemy", 0.5 + dx)].map(|(label, x)| Detection {
+            label,
+            point: [x, 0.5],
+            score: 1.,
+            bounds: [0.; 4],
+        });
+        let tick = Tick {
+            frame: &duo.frame,
+            objects: &objects,
+            terrain: Some(&duo.terrain),
+            entry,
+            settings: &duo.settings,
+            now: 1.,
+            captured_at: 1.,
+            showdown: true,
+            ball: false,
+        };
+        let decision = Strategy::default().decide(&tick)?;
+        assert!(decision.aim.is_none());
+        let mut touch = SimulatedTouch::default();
+        let mut combat = Combat::new(&duo.settings.controls);
+        assert_eq!(combat.apply(&mut touch, &decision, &tick, || true)?, "super");
+        let cast = touch.actions.last().unwrap();
+        assert_eq!(cast["ms"], 72);
+        assert_eq!(cast["swipe"][0], json!([x, y]));
+        let end = cast["swipe"][1][0].as_f64().unwrap();
+        assert!((end - x - 0.09 * fraction / ratio).abs() < 1e-8);
+        assert_eq!(cast["swipe"][1][1], y);
+    }
+    Ok(())
+}
