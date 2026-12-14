@@ -1,0 +1,97 @@
+name: Publish Apple Silicon ZIP (Intel host)
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/arm-cross.yml']
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    runs-on: macos-15-intel
+    env:
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - name: Check pinned runtime compatibility
+        run: |
+          test "$(uname -m)" = x86_64
+          git diff --exit-code a78f8c3d66fd02e0edc5ca496769afd3db37fae4 HEAD -- Cargo.lock Cargo.toml assets/models assets/menus assets/touch.jar tools/bundle tools/media.sh desktop/package-lock.json
+      - name: Retrieve verified native runtime from the previous build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/16720218836/zip" > "$RUNNER_TEMP/runtime.zip"
+          cd "$RUNNER_TEMP"
+          echo "4b3dc9b92724c5b4a5767abfec13155cafac23ff869786638a68c6ad19876b6c  runtime.zip" | shasum -a 256 -c -
+          unzip -q runtime.zip
+          shasum -a 256 -c SHA256SUMS
+          ditto -x -k Alyp-macos-arm64.zip stage
+      - run: rustup target add aarch64-apple-darwin
+      - run: command -v nasm || brew install nasm
+      - run: npm ci --prefix desktop
+      - run: python3 -m unittest discover -s tools -p "test_analyze_session_log.py" -v
+      - run: python3 tools/motion_simulation.py -v
+      - run: cargo xtask test
+      - name: Build both Apple Silicon executables
+        env:
+          MACOSX_DEPLOYMENT_TARGET: '15.0'
+        run: |
+          export RUSTFLAGS="--remap-path-prefix=$GITHUB_WORKSPACE=. --remap-path-prefix=$HOME/.cargo=cargo"
+          cargo build --release --locked --target aarch64-apple-darwin -p alyp -p alyp-style
+      - name: Sign and verify the ARM archive
+        run: |
+          mkdir -p dist
+          app="$RUNNER_TEMP/stage/Alyp.app"
+          for exe in Alyp alyp-style; do
+            install -m 755 "target/aarch64-apple-darwin/release/$exe" "$app/Contents/MacOS/$exe"
+          done
+          codesign --force --sign - "$app/Contents/MacOS/alyp-style"
+          codesign --force --sign - "$app"
+          ditto -c -k --keepParent "$app" dist/Alyp-macos-arm64.zip
+          ditto -x -k dist/Alyp-macos-arm64.zip "$RUNNER_TEMP/check"
+          app="$RUNNER_TEMP/check/Alyp.app"
+          codesign --verify --strict --deep "$app"
+          for file in "$app"/Contents/MacOS/{Alyp,alyp-style} "$app"/Contents/Frameworks/*.dylib "$app/Contents/Resources/platform-tools/adb"; do
+            lipo "$file" -verify_arch arm64
+            codesign --verify --strict "$file"
+          done
+      - run: cd dist && shasum -a 256 Alyp-macos-arm64.zip > SHA256SUMS
+      - uses: actions/upload-artifact@v6
+        with:
+          name: mac-archive
+          path: |
+            dist/Alyp-macos-arm64.zip
+            dist/SHA256SUMS
+          if-no-files-found: error
+          compression-level: 0
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: mac-archive
+      - run: sha256sum -c SHA256SUMS
+      - name: Publish tested archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "mac-${GITHUB_SHA:0:12}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest \
+            --title "Apple Silicon build ${GITHUB_SHA:0:12}" \
+            --notes "macOS 15 or newer. Extract Alyp-macos-arm64.zip and move Alyp.app to Applications. Ad-hoc signed, without Apple notarization. Native ARM64 cross-build on GitHub Intel macOS. Tested on Intel and checked ARM signatures and architecture. Apple Silicon execution requires local verification. Includes hover navigation, trophy streak rematches, camera tracking, Support recovery, optional dodging and per-brawler Super gestures. Staged casts and drag distances are experimental. Check saved Super wall settings for Dynamike and Amber. MuMu gameplay requires local testing." \
+            Alyp-macos-arm64.zip SHA256SUMS
