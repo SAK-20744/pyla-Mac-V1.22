@@ -117,7 +117,7 @@
       "reach": 0.43426,
       "super_reach": 0.43426,
       "lob": true,
-      "super_lob": false,
+      "super_lob": true,
       "hold_seconds": 0,
       "retreat_range": 0.26667
     }
@@ -486,7 +486,7 @@
       "reach": 0.49352,
       "super_reach": 0.43426,
       "lob": false,
-      "super_lob": false,
+      "super_lob": true,
       "hold_seconds": 0,
       "retreat_range": 0.3037
     }

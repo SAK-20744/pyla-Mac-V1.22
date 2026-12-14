@@ -182,6 +182,8 @@ pub(super) struct Output {
     pub actions: Vec<String>,
     #[serde(default)]
     pub aims: Vec<Option<Point>>,
+    #[serde(default)]
+    pub aim_lengths: Vec<Option<f64>>,
 }
 pub(super) struct Style {
     speed: Option<u64>,

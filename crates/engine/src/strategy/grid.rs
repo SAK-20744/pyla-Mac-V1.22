@@ -18,6 +18,34 @@ const fn wall(id: u8) -> bool {
 
 impl Terrain {
     pub fn clear(&self, from: Point, to: Point, contact: bool) -> bool {
+        self.trace(from, to, |id| {
+            if contact {
+                wall(id)
+            } else {
+                matches!(id, 1 | 5 | 6 | 13)
+            }
+        })
+    }
+
+    pub(crate) fn super_clear(
+        &self,
+        from: Point,
+        to: Point,
+        entry: &crate::settings::Entry,
+    ) -> bool {
+        if !entry.super_lob {
+            return self.clear(from, to, false);
+        }
+        if ["Bull", "Shelly", "Colt", "Frank", "Gene", "Maisie", "Pearl"]
+            .iter()
+            .any(|name| entry.brawler.trim().eq_ignore_ascii_case(name))
+        {
+            return self.trace(from, to, |id| matches!(id, 5 | 6));
+        }
+        true
+    }
+
+    fn trace(&self, from: Point, to: Point, blocks: impl Fn(u8) -> bool) -> bool {
         let [x, y] = cell(from, self.w, self.h);
         let [x1, y1] = cell(to, self.w, self.h);
         let (mut x, mut y) = (x as i32, y as i32);
@@ -26,11 +54,7 @@ impl Terrain {
         let (sx, sy) = ((x1 - x).signum(), (y1 - y).signum());
         let blocked = |x: i32, y: i32| {
             let id = self.data[y as usize * self.w + x as usize];
-            if contact {
-                wall(id)
-            } else {
-                matches!(id, 1 | 5 | 6 | 13)
-            }
+            blocks(id)
         };
         let mut crossing = dy - dx;
         while x != x1 || y != y1 {
@@ -340,7 +364,7 @@ mod tests {
             h: 40,
             data: Arc::new(vec![0; 1600]),
         };
-        for row in Arc::make_mut(&mut mask.data).chunks_exact_mut(40) {
+        for row in Arc::make_mut(&mut mask.data).as_chunks_mut::<40>().0 {
             row[20] = 4;
             row[35] = 1;
             row[39] = 14;

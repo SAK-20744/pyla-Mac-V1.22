@@ -221,6 +221,181 @@ fn explicit_style_aims_reach_individual_touches() -> Result<()> {
     let mut touch = SimulatedTouch::default();
     Combat::new(&settings.controls).apply(&mut touch, &d, &t, || true)?;
     assert_eq!(touch.actions[1]["aim"], json!([1., 0.]));
-    assert_eq!(touch.actions[2]["aim"], json!([0., -1.]));
+    let [x, y] = settings.controls["super"];
+    assert_eq!(touch.actions[2]["swipe"][1], json!([x, y - 0.09]));
+    Ok(())
+}
+
+#[test]
+fn scripted_super_drags_only_with_a_target_for_spike_dynamike_and_griff() -> Result<()> {
+    use crate::vision::{Detection, Terrain};
+    let settings = Settings::default();
+    let frame = Frame::bgr(10, 10, vec![0; 300])?;
+    let mask = Terrain {
+        w: 10,
+        h: 10,
+        data: std::sync::Arc::new(vec![0; 100]),
+    };
+    let objects = ["player", "enemy"].map(|label| Detection {
+        label,
+        point: [if label == "player" { 0.5 } else { 0.75 }, 0.5],
+        score: 1.,
+        bounds: [0.; 4],
+    });
+    for (name, scale) in [("Spike", 0.5), ("Dynamike", 0.5), ("Griff", 1.)] {
+        let entry = Entry {
+            brawler: name.into(),
+            super_reach: 0.5,
+            abilities: vec!["super".into()],
+            ..Default::default()
+        };
+        let mut t = tick(&frame, &settings, &entry);
+        let d = Decision {
+            script_actions: Some(vec!["super".into()]),
+            ..Default::default()
+        };
+        let mut control = Combat::new(&settings.controls);
+        let mut touch = SimulatedTouch::default();
+        control.apply(&mut touch, &d, &t, || true)?;
+        assert!(touch.actions.is_empty());
+        t.terrain = Some(&mask);
+        t.objects = &objects;
+        assert_eq!(control.apply(&mut touch, &d, &t, || true)?, "super");
+        let [x, y] = settings.controls["super"];
+        assert_eq!(touch.actions[0]["swipe"][1], json!([x + 0.09 * scale, y]));
+    }
+    Ok(())
+}
+
+#[test]
+fn every_catalog_brawler_has_a_super_policy() {
+    for name in crate::settings::CATALOG.keys() {
+        assert_ne!(
+            supers::Kind::from_name(name),
+            supers::Kind::Legacy,
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn multi_stage_supers_recheck_charge_target_and_time() -> Result<()> {
+    use crate::vision::{Detection, Terrain};
+    let settings = Settings::default();
+    let frame = Frame::bgr(40, 40, [0, 255, 255].repeat(1600))?;
+    let dark = Frame::bgr(40, 40, vec![0; 4800])?;
+    let mask = Terrain {
+        w: 40,
+        h: 40,
+        data: std::sync::Arc::new(vec![0; 1600]),
+    };
+    let mut objects = ["player", "enemy"].map(|label| Detection {
+        label,
+        point: [if label == "player" { 0.5 } else { 0.88 }, 0.5],
+        score: 1.,
+        bounds: [0.; 4],
+    });
+    for name in ["Rey", "Melodie", "Thunder Frogs"] {
+        let entry = Entry {
+            brawler: name.into(),
+            abilities: vec!["super".into()],
+            super_reach: 0.4,
+            ..Default::default()
+        };
+        let mut control = Combat::new(&settings.controls);
+        let mut touch = SimulatedTouch::default();
+        for (time, visible, charged) in [
+            (1., true, true),
+            (1.1, true, true),
+            (1.9, false, true),
+            (2., true, false),
+            (2.6, true, true),
+            (3.6, true, true),
+        ] {
+            let mut t = tick(if charged { &frame } else { &dark }, &settings, &entry);
+            t.terrain = Some(&mask);
+            t.now = time;
+            t.captured_at = time;
+            objects[1].point[0] = if time > 2. { 0.12 } else { 0.88 };
+            t.objects = if visible { &objects } else { &objects[..1] };
+            control.apply(&mut touch, &Decision::default(), &t, || true)?;
+            if time <= 2. {
+                assert_eq!(touch.actions.len(), 1, "{name} {time}");
+            }
+        }
+        if name == "Rey" {
+            assert_eq!(touch.actions.len(), 2);
+            assert!(touch.actions.iter().all(|a| a.get("tap").is_some()));
+        } else {
+            assert_eq!(touch.actions.len(), 3);
+            let x = settings.controls["super"][0];
+            assert!(touch.actions[0]["swipe"][1][0].as_f64().unwrap() > x);
+            assert!(touch.actions[1]["swipe"][1][0].as_f64().unwrap() < x);
+        }
+        assert!(!control.active());
+    }
+    Ok(())
+}
+
+#[test]
+fn scripted_placement_keeps_distance_and_directional_casts_keep_full_throw() -> Result<()> {
+    let settings = Settings::default();
+    let frame = Frame::bgr(10, 10, vec![0; 300])?;
+    let mut policy = supers::Supers::default();
+    for (name, scale) in [("Spike", 0.25), ("Barley", 0.25), ("Griff", 1.)] {
+        let entry = Entry {
+            brawler: name.into(),
+            super_reach: 0.5,
+            ..Default::default()
+        };
+        policy.select(name);
+        let t = tick(&frame, &settings, &entry);
+        assert_eq!(
+            policy.scripted(&t, Some([0., 1.]), Some(135.)),
+            Some([0., scale])
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn native_and_scripted_supers_distinguish_cover_types() -> Result<()> {
+    use crate::vision::{Detection, Terrain};
+    let frame = Frame::bgr(40, 40, vec![0; 4800])?;
+    let objects = ["player", "enemy"].map(|label| Detection {
+        label,
+        point: [if label == "player" { 0.4 } else { 0.6 }, 0.5],
+        score: 1.,
+        bounds: [0.; 4],
+    });
+    for (name, ordinary, solid) in [
+        ("Spike", true, true),
+        ("Dynamike", true, true),
+        ("Mandy", true, true),
+        ("Frank", true, false),
+        ("Griff", false, false),
+    ] {
+        let settings = Settings::parse(&format!("[[queue]]\nbrawler='{name}'"))?;
+        let mut policy = supers::Supers::default();
+        policy.select(name);
+        for (id, clear) in [(1, ordinary), (6, solid), (4, true)] {
+            let mut cells = vec![0; 1600];
+            cells[820] = id;
+            let mask = Terrain {
+                w: 40,
+                h: 40,
+                data: std::sync::Arc::new(cells),
+            };
+            let mut t = tick(&frame, &settings, &settings.queue[0]);
+            t.terrain = Some(&mask);
+            t.objects = &objects;
+            assert_eq!(policy.aim(&t).is_some(), clear, "native {name} {id}");
+            assert_eq!(
+                policy.scripted(&t, Some([1., 0.]), Some(216.)).is_some(),
+                clear,
+                "script {name} {id}"
+            );
+        }
+    }
     Ok(())
 }

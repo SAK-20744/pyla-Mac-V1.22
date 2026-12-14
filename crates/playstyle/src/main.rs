@@ -265,6 +265,7 @@ impl Program {
         ensure!(pairs.len() <= 128, "Too many aims");
         if !pairs.is_empty() {
             let mut directions = vec![None; actions.len()];
+            let mut lengths = vec![None; actions.len()];
             for pair in pairs {
                 let values = pair.items().context("Invalid aim")?;
                 let [idx, x, y] = values.as_slice() else {
@@ -276,9 +277,11 @@ impl Program {
                 if length > 0. && length.is_finite() {
                     *directions.get_mut(i).context("Invalid action index")? =
                         Some([x / length, y / length]);
+                    lengths[i] = Some(length);
                 }
             }
             out["aims"] = json!(directions);
+            out["aim_lengths"] = json!(lengths);
         }
         Ok(out)
     }
@@ -416,6 +419,7 @@ mod tests {
         let mut input = context();
         input["ground"] = json!([960, 540]);
         let out = script.execute(&input, |_| unreachable!())?;
+        assert_eq!(out["aim_lengths"], json!([5., 30., null]));
         assert_eq!(out["aims"], json!([[0.6, 0.8], [0., -1.], null]));
         assert_eq!(out["movement"], json!([0., 0.]));
         Ok(())

@@ -257,6 +257,16 @@ pub fn super_target(
     entry: &Entry,
     showdown: bool,
 ) -> Option<Point> {
+    super_offset(objects, mask, ratio, entry, showdown).and_then(unit)
+}
+
+pub(crate) fn super_offset(
+    objects: &[Detection],
+    mask: &Terrain,
+    ratio: f64,
+    entry: &Entry,
+    showdown: bool,
+) -> Option<Point> {
     let player = player(objects)?;
     let scene = Scene {
         objects,
@@ -278,8 +288,8 @@ pub fn super_target(
         if d <= 1e-5 || d > entry.super_reach || d >= best {
             continue;
         }
-        if entry.super_lob || mask.clear(player.point, o.point, false) {
-            aim = unit(offset);
+        if mask.super_clear(player.point, o.point, entry) {
+            aim = Some(offset);
             best = d;
         }
     }

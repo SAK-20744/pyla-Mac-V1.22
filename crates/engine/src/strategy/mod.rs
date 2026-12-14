@@ -20,6 +20,7 @@ use route::{Path, Planner, Route};
 pub(crate) use script::check_worker;
 pub use script::import;
 use std::sync::Arc;
+pub(crate) use targets::super_offset;
 use targets::{Scene, Targets};
 pub use targets::{player, super_target};
 
@@ -34,6 +35,8 @@ pub struct Decision {
     pub holding_ball: bool,
     #[serde(skip)]
     pub script_aims: Vec<Option<Point>>,
+    #[serde(skip)]
+    pub script_lengths: Vec<Option<f64>>,
     pub script_actions: Option<Vec<String>>,
 }
 
@@ -606,6 +609,7 @@ impl Strategy {
                 .unwrap()
                 .run(tick, &scene, planner, &self.senses)?;
             decision.script_aims = output.aims;
+            decision.script_lengths = output.aim_lengths;
             if let Some(i) = output
                 .actions
                 .iter()

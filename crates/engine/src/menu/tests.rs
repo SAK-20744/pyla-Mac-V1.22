@@ -706,7 +706,10 @@ fn trophy_streak_checks_the_lobby_after_a_loss() -> Result<()> {
         m.evaluate(&f, &mut input, 50., 50., false)?;
         m.reader.words = vec![word("play", 0.9, 0.9)];
         assert!(!m.evaluate_with_count(&f, &mut input, 55., count)?);
-        assert_eq!(m.evaluate_with_count(&f, &mut input, 56., count)?, count >= 1000);
+        assert_eq!(
+            m.evaluate_with_count(&f, &mut input, 56., count)?,
+            count >= 1000
+        );
         assert_eq!(input.taps.last() == Some(&[0.9, 0.9]), count < 1000);
     }
     Ok(())
