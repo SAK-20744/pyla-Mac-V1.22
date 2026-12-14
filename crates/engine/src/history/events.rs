@@ -95,7 +95,11 @@ pub fn query(db: &Connection, data: &Value) -> Result<Value> {
             row.pop();
         }
     }
-    Ok(json!({"revision":latest,"older":older,"rows":items}))
+    let mut result = json!({"revision":latest,"older":older,"rows":items});
+    if data["diagnostics"] == true {
+        result["diagnostics"] = super::diagnostics::latest(db)?;
+    }
+    Ok(result)
 }
 
 struct Event {

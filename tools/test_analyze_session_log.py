@@ -2,6 +2,17 @@ import unittest
 from analyze_session_log import analyze
 
 class LogTests(unittest.TestCase):
+    def test_newest_first_json(self):
+        result = analyze("""[
+            {"time":"2026-01-02T12:00:00.8","message":"rank-1","run":"two"},
+            {"time":"2026-01-02T12:00:00.1","message":"Match in progress","run":"two"},
+            {"time":"2026-01-01T12:00:00.2","message":"win","run":"one"}
+        ]""")
+        self.assertEqual(result["completed_matches"], 2)
+        self.assertEqual(result["transitions"], [
+            {"from": "Match in progress", "to": "rank-1", "count": 1}
+        ])
+
     def test_empty(self):
         self.assertEqual(analyze("")["events"], 0)
 
