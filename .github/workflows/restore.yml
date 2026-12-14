@@ -1,0 +1,26 @@
+name: Restore verified movement release
+on:
+  push:
+    branches: [restore/movement-8d428f5]
+permissions:
+  actions: read
+  contents: write
+jobs:
+  restore:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify archived package and restore missing attachments
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          tag=mac-8d428f54cfd6-49207551294-1
+          test "$(gh api "repos/$GH_REPO/git/ref/tags/$tag" --jq .object.sha)" = 8d428f54cfd630fec706d43a516f25eb285718e9
+          gh api "repos/$GH_REPO/actions/artifacts/16716770288/zip" > archive.zip
+          echo 'c76d2da93de1ad80943c94a23eae6b1a3de89e098ffe5190974edf0f2656d04c  archive.zip' | sha256sum -c -
+          unzip -q archive.zip
+          sha256sum -c SHA256SUMS
+          unzip -tq Alyp-macos-arm64.zip
+          unzip -p Alyp-macos-arm64.zip 'Alyp.app/Contents/MacOS/Alyp' | sha256sum
+          gh release upload "$tag" Alyp-macos-arm64.zip SHA256SUMS
