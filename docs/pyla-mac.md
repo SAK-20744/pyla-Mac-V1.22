@@ -2,7 +2,25 @@
 
 This fork still builds Alyp, a Rust engine and Tauri desktop app. The download links for upstream Alyp in the README predate these changes. Build this checkout to get the new commands.
 
-## Install from main
+## Install the packaged build
+
+Download the [latest Apple Silicon ZIP](https://github.com/SAK-20744/pyla-Mac-V1.22/releases/latest/download/Alyp-macos-arm64.zip) on macOS 15 or newer. Extract the archive and move Alyp.app to Applications. Quit any running copy of Alyp before launching the new build. Keep the original app separately for comparison. You can skip the source build below. In MuMu enable ADB, launch the game in landscape, then open Alyp and select your instance. Check the live preview and use Debug → Run benchmark.
+
+### Verify motion and session diagnostics
+
+These changes are included beginning with build a78f8c3d66fd. In Playstyles choose Support. Select Duo or Trio Showdown explicitly, set a positive retreat range on the brawler and use a friendly match. For Spike, try 0.33 retreat, 0.4537 attack range and 0.48 projectile speed. Test a clear lane with one opponent approaching, then moving away. Look for earlier retreat with continued attacks when a clear shot exists. A missing detection should break the motion track.
+
+The Rust engine estimates relative velocity from two observations 25–200 ms apart. It predicts the closest approach over the next 180 ms, using the configured retreat range as the safety radius. The calculation uses the same constant-velocity model as tools/motion_simulation.py. It evaluates the minimum directly to avoid allocating a list of samples each frame. Nearby enemies changing places can confuse association. This estimates enemy proximity and does not track incoming projectiles.
+
+Open Logs → Session diagnostics to inspect all retained events in the latest run regardless of the search filter. Expand Recognition and frequent transitions for eight state counts and the five most frequent changes. A busy second contains at least four messages. Result messages count ranks, wins, losses and draws. Repeated messages are not reliable evidence of detection failures or distinct matches. Confirm actual match totals in History.
+
+For offline inspection, Export logs produces newest-first JSON. The optional command below also accepts copied timestamp/message pairs. It aggregates all exported runs and skips transitions across runs. Keep exports local because they can contain device and account information.
+
+```sh
+python3 tools/analyze_session_log.py "$HOME/Downloads/session-events.json"
+```
+
+## Build from main
 
 Use macOS 15 or newer, an Apple Silicon Mac, a native Terminal and Homebrew. If Xcode Command Line Tools are missing, run `xcode-select --install` and finish the installer first. Run the commands below in one shell. The first build needs internet access for dependencies, Android platform tools, ONNX Runtime, OCR and FFmpeg.
 
