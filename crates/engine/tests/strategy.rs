@@ -527,3 +527,26 @@ fn native_spike_super_drags_to_the_target_across_a_wall_in_landscape() -> anyhow
     }
     Ok(())
 }
+
+#[test]
+fn peek_waits_for_a_clear_frame_and_leaves_lobs_alone() -> anyhow::Result<()> {
+    let mut duo = Duo::new()?;
+    let rows = Arc::make_mut(&mut duo.terrain.data).chunks_mut(256);
+    for row in rows.take(72) {
+        row[148..152].fill(1);
+    }
+    let enemy = [("enemy", 0.74)];
+    let peek = duo.tick(1., &enemy)?;
+    assert_eq!(peek.reason, "Peeking around cover");
+    assert!(peek.direction.unwrap()[1] > 0.);
+    assert!(peek.ability.is_none());
+    assert!(duo.tick(1.05, &enemy)?.aim.is_none());
+    duo.settings.queue[0].lob = true;
+    assert_eq!(duo.tick(1.1, &enemy)?.ability, Some("attack"));
+    duo.settings.queue[0].lob = false;
+    Arc::make_mut(&mut duo.terrain.data).fill(0);
+    let clear = duo.tick(1.15, &enemy)?;
+    assert_eq!(clear.ability, Some("attack"));
+    assert_eq!(clear.aim, Some([1., 0.]));
+    Ok(())
+}

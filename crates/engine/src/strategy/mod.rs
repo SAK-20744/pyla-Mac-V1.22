@@ -3,6 +3,7 @@ mod gas;
 mod grid;
 mod motion;
 mod navigation;
+mod peek;
 mod perception;
 mod route;
 mod script;
@@ -681,6 +682,28 @@ impl Strategy {
                 return Ok(decision);
             }
         }
+        let mut peek_at = None;
+        if tick.settings.smooth_movement
+            && !tick.entry.lob
+            && !holding
+            && !recovering
+            && !targets.ball_near
+            && let Some(foe) = targets.selected.or(targets.foe)
+            && foe.label == "enemy"
+        {
+            (decision.aim, peek_at) = peek::check(
+                &scene,
+                &grid,
+                tick,
+                foe.point,
+                decision.aim,
+                !retreat && gas.is_none() && !near_gas && tick.entry.style != "survive",
+            );
+            if decision.aim.is_none() {
+                decision.ability = None;
+                decision.target_label = None;
+            }
+        }
         if let Some(path) = near_gas
             .then(|| planner.find(origin, Route::ClearGas))
             .filter(|path| !path.is_empty())
@@ -723,6 +746,11 @@ impl Strategy {
             holding,
             objective.as_ref(),
         );
+        if let Some(p) = peek_at
+            && matches!(dest.1, "Closing distance" | "Guarding position")
+        {
+            dest = Destination(p, "Peeking around cover");
+        }
         if let Some(p) = finish {
             dest = Destination(p, "Walking into goal");
         }
