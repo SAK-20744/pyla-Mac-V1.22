@@ -157,7 +157,27 @@ fn gas_counts(tick: &Tick, player: &Detection, threshold: f64, radius: f64) -> V
     json!({"up":counts[0],"down":counts[1],"left":counts[2],"right":counts[3]})
 }
 
+// Resolve only the selected brawler once when a script starts. The private
+// catalog is never copied into a profile, recording or worker context.
+fn local_speed(path: &Path, brawler: &str) -> Result<Option<u64>> {
+    let bytes = files::read_limited(path, 1 << 20)?;
+    let data: Value = serde_json::from_slice(&bytes).context("Invalid local brawler catalog")?;
+    let key = brawler_key(brawler);
+    let rows = data
+        .as_object()
+        .context("Expected a brawler catalog object")?;
+    let Some((_, row)) = rows.iter().find(|(name, _)| brawler_key(name) == key) else {
+        return Ok(None);
+    };
+    let speed = row["speed"]
+        .as_u64()
+        .filter(|v| *v > 0 && *v <= 100_000)
+        .context("Invalid brawler speed")?;
+    Ok(Some(speed))
+}
+
 pub(super) struct Style {
+    speed: Option<u64>,
     worker: Lines,
     name: String,
     brawler: String,
@@ -172,8 +192,13 @@ impl Style {
             .pyla_styles
             .get(name)
             .context("Missing playstyle")?;
+        let speed = std::env::var_os("ALYP_PYLA_ROSTER")
+            .map(|path| local_speed(Path::new(&path), &tick.entry.brawler))
+            .transpose()?
+            .flatten();
         let worker = start(source)?;
         Ok(Self {
+            speed,
             worker,
             name: name.into(),
             brawler: tick.entry.brawler.clone(),
@@ -219,12 +244,16 @@ impl Style {
             .get(&brawler_key(&name))
             .and_then(|v| v["super_type"].as_str())
             .unwrap_or("damage");
-        let info = json!({
+        let mut info = json!({
             "safe_range":(if entry.retreat_range==0.{entry.reach*0.45}else{entry.retreat_range})*1080.,
             "attack_range":entry.reach*1080.,"super_range":entry.super_reach*1080.,"hold_attack":entry.hold_seconds,
             "ignore_walls_for_attacks":entry.lob,"ignore_walls_for_supers":entry.super_lob,"super_type":kind
         });
+        if let Some(speed) = self.speed {
+            info["speed"] = json!(speed);
+        }
         let mut context = json!({
+            "frame_received_at": tick.captured_at,
             "now": tick.now,
             "width": width,
             "brawler": name,
@@ -321,6 +350,20 @@ mod tests {
     use super::*;
     use crate::{frame::Frame, settings::Settings, strategy::Strategy};
     use std::fs;
+
+    #[test]
+    fn local_catalog_only_returns_the_selected_speed() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let file = dir.path().join("info.json");
+        fs::write(
+            &file,
+            r#"{"test_unit":{"speed":750,"other":"unused"},"broken":{"speed":-1}}"#,
+        )?;
+        assert_eq!(local_speed(&file, "Test Unit")?, Some(750));
+        assert_eq!(local_speed(&file, "absent")?, None);
+        assert!(local_speed(&file, "broken").is_err());
+        Ok(())
+    }
 
     #[test]
     fn rejects_invalid_imports_before_execution() -> Result<()> {

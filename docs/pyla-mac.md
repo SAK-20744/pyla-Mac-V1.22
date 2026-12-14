@@ -43,6 +43,8 @@ CFG="$HOME/Downloads/Pyla/cfgs_and_internal/cfg"
 PROFILE="$RUN/imported.toml"
 ```
 
+For scripts that read movement speed, optionally set `export ALYP_PYLA_ROSTER="$CFG/brawlers_info.json"` before launching, adjusting the path to the actual JSON file. The worker receives only the selected brawler's numeric speed from that file. It is read at style startup, never per frame. Use `unset ALYP_PYLA_ROSTER` to disable this. The worker also receives capture time on the session clock, including simulated time during replay. A restricted legacy globals lookup exposes only walls_list.
+
 Without an import, set `PROFILE="$PWD/profile.toml"`. A converted profile is a new profile with Alyp defaults for unsupported settings. Review the controls in particular. To open it use `"$APP" --config "$PROFILE" desktop`.
 
 | Source file | Imported values |
@@ -126,6 +128,33 @@ The Linux checks used a supplied settings directory, the repository training ima
 
 A separate 12-frame CPU pan test reused terrain nine times. On those nine frames the cached masks differed from full recomputation by up to 6.21% of pixels. Simulated controls agreed on all twelve frames. Keep the existing cache settings until evaluated on moving gameplay.
 
-All seven reference scripts passed the isolated worker's compile step. None completed the synthetic trial tick with the supplied minimal context. Failures included unsupported operations, missing brawler speed and missing frame receipt time. Other gaps include world projection, path planning, projectile tracking, HUD identity data and per-style option overrides. Do not rely on those scripts for live play. Use built-in styles until a script passes offline replay. The skeleton specifies interfaces and contains placeholders. It lacks the full implementation.
+All seven reference scripts compiled. With the local roster enabled and Colt selected, TacticalMac completed a one-frame CPU replay of the training fixture. The six other styles stopped at the following missing calls. These are the first observed failures, not exhaustive dependency lists.
+
+| Style | First missing call on the training image |
+| --- | --- |
+| Universal Smart v5 and Follower | ball_kick_point |
+| Tactical, Bush Camper and Corner Camper | world_point |
+| Showdown Survivor | escape_poison_gas |
+
+Other gaps include world projection, path planning, projectile tracking, HUD identity data and per-style option overrides. Do not rely on those scripts for live play. Use built-in styles until a script passes offline replay. The skeleton specifies interfaces and contains placeholders. It lacks the full implementation.
 
 A native macOS package, Core ML, real MuMu capture, input timing, sustained FPS and end-to-end gameplay remain local acceptance checks. A short real recording with visible objectives and an anonymized history sample would allow more representative regression tests.
+
+## Why two bots can see the same scene and play differently
+
+The supplied bot settings selected Universal Smart v5. Tactical is a separate experimental style. The distinctions below come from static comparison with the supplied scripts and skeleton. The Windows backend and per-instance option overrides were unavailable. These are decision rules, not a measured ranking of win rates or shot accuracy.
+
+| Situation | Native Alyp | Universal Smart v5 | Tactical |
+| --- | --- | --- | --- |
+| Two opponents in reach | Prioritize clear shots by class, then distance. Enemy brawlers precede summons and boxes. | Starts with proximity and whether the target can be hit. | With health reads, prioritize opponents that can be finished, then weigh remaining HP and distance. |
+| Enemy runs sideways | Direct aim by default. A positive projectile speed enables a constant-velocity intercept for a plausible match to the previous target, 10–250 ms apart. Reject blocked or out-of-range leads. | Predictive aim defaults off. When enabled, estimate both positions at launch, lead the target, check walls and choose manual aim or auto-aim. | Predictive aim defaults on. Recalculate after an ability and favor a tap during a dodge because the planned movement has changed. |
+| Enemy closes in | Retreat range is configurable. Without an override, ordinary styles use 45% of reach and Survive uses 70%. The planner accounts for nearby threats. | Uses separate distance bands for assassins, tanks, snipers, throwers and other ranged brawlers. The sniper band is 35–75% of range. | Adjust spacing based on the opponent's reach and the health balance of the fight. |
+| Low health | Retreat is driven by proximity and terrain. No comparable health-based regeneration state in the native selector. | Archetype and spacing rules remain central. | With reliable badge data, default retreat at 40% HP and recovery at 80%. Can stop shooting to regenerate and seek cover. |
+| Wall or gas ahead | Terrain grid, path search, gas clearance and a color fallback for Showdown. A safe route can override script movement. | Ask the backend for a gas escape path before normal movement. Try alternate directions when blocked. | Can override even a planned gas escape briefly to avoid an immediate hit. |
+| Incoming shot | Obstacle avoidance and backing away do not track incoming shots. | Timed lateral movement is available as a fallback. | With projectile tracks, evaluate the planned move, standing still and 16 directions over 0.8 seconds at 25 ms intervals. Account for wall stops and uncertain trajectories. Retain a dodge to avoid rapid switches. |
+
+The supplied configuration sets projectile detection to off. The three ONNX class lists contain no incoming-shot class. A brawler's outgoing projectile speed alone cannot provide an incoming track. The supplied configuration also requests a 0.5-second minimum attack delay. Alyp uses a 0.28-second ordinary action gate and separate hold and ability handling. These timings do not establish actual shots per second.
+
+The script bridge remains a separate constraint. Alyp passes action names to native combat and uses its own aim direction. Pyla scripts can supply explicit relative aim coordinates. The current helper does not implement those arguments. Alyp measures many distances relative to the viewport or in reference pixels. The supplied API also describes perspective-aware ground tiles and persistent map coordinates. Directly copying constants between these units would change spacing.
+
+See the native [selector](../crates/engine/src/strategy/targets.rs), [movement planner](../crates/engine/src/strategy/mod.rs), [combat dispatcher](../crates/engine/src/combat.rs) and [worker helpers](../crates/playstyle/src/helpers.pyla).

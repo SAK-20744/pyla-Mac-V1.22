@@ -15,7 +15,7 @@ static ALLOC: monty_alloc::LimitedAllocator = monty_alloc::LimitedAllocator;
 
 const LIMIT: usize = 4 * 1024 * 1024;
 const MAX_STATE: usize = 64 * 1024;
-const NAMES: [&str; 19] = [
+const NAMES: [&str; 20] = [
     "width",
     "brawler",
     "brawlers_info",
@@ -33,6 +33,7 @@ const NAMES: [&str; 19] = [
     "is_super_ready",
     "is_hypercharge_ready",
     "is_gadget_ready",
+    "frame_received_at",
     "objective_points",
     "gas_counts",
 ];
@@ -206,6 +207,9 @@ impl Program {
                     let b = finite(call.args.arg(1).context("Missing gas radius")?)?;
                     call.resume(value(&gas(a, b)?), PrintWriter::Disabled)
                 }
+                RunProgress::FunctionCall(call) => {
+                    bail!("Unsupported playstyle function: {}", call.function_name)
+                }
                 _ => bail!("Playstyle requested an unsupported operation"),
             };
         }
@@ -315,6 +319,19 @@ mod tests {
                 )])
             ])
         );
+    }
+
+    #[test]
+    fn legacy_walls_and_frame_age() -> Result<()> {
+        let mut script = Program::new(
+            "assert len(globals()) == 1\nmovement = (len(globals().get('walls_list', [])), time.perf_counter() - frame_received_at)",
+        )?;
+        let mut frame = context();
+        frame["frame_received_at"] = json!(42.25);
+        frame["terrain"] = json!({"walls":[[1,2,3,4]],"bushes":[]});
+        let result = script.execute(&frame, |_, _| unreachable!())?;
+        assert_eq!(result["movement"], json!([1.0, 0.25]));
+        Ok(())
     }
 
     #[test]

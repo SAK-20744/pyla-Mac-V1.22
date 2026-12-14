@@ -16,6 +16,11 @@ options = {}
 enemy_data = enemy_brawler_data + enemy_spawnable_data
 
 
+# Legacy scripts look here for the wall list. Expose only scene geometry.
+def globals():
+    return {"walls_list": walls}
+
+
 def attack(touch_up=True, touch_down=True):
     if touch_down or touch_up:
         actions.append(
