@@ -28,6 +28,13 @@ jobs:
       - run: python3 tools/motion_simulation.py -v
       - run: cargo xtask test
       - run: cargo xtask package
+      - name: Test desktop startup and history migration from the downloadable ZIP
+        run: |
+          test -s dist/Alyp-macos-arm64.zip
+          ditto -x -k dist/Alyp-macos-arm64.zip "$RUNNER_TEMP/upgrade"
+          export ALYP_TEST_APP="$RUNNER_TEMP/upgrade/Alyp.app/Contents/MacOS/Alyp"
+          test -x "$ALYP_TEST_APP"
+          cargo test --locked -p alyp --test storage
       - run: cd dist && shasum -a 256 Alyp-macos-arm64.zip > SHA256SUMS
       - uses: actions/upload-artifact@v6
         with:
@@ -47,7 +54,7 @@ jobs:
       - uses: actions/download-artifact@v7
         with:
           name: mac-archive
-      - run: sha256sum -c SHA256SUMS
+      - run: test -s Alyp-macos-arm64.zip && test -s SHA256SUMS && sha256sum -c SHA256SUMS
       - name: Publish tested archive
         env:
           GH_TOKEN: ${{ github.token }}
@@ -55,5 +62,5 @@ jobs:
           gh release create "mac-${GITHUB_SHA:0:12}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest \
             --title "Apple Silicon build ${GITHUB_SHA:0:12}" \
-            --notes "macOS 15 or newer. Extract Alyp-macos-arm64.zip and move Alyp.app to Applications. Ad-hoc signed, without Apple notarization. Includes hover navigation, trophy streak rematches, camera tracking, Support recovery, optional dodging and per-brawler Super gestures. Staged casts and drag distances are experimental. Check saved Super wall settings for Dynamike and Amber. MuMu gameplay requires local testing." \
+            --notes "macOS 15 or newer. Extract Alyp-macos-arm64.zip and move Alyp.app to Applications. Ad-hoc signed, without Apple notarization. Includes hover navigation, trophy streak rematches, camera tracking, Support recovery and checks for exposed pickups and teammate approaches, optional dodging and per-brawler Super gestures. Staged casts and drag distances are experimental. Check saved Super wall settings for Dynamike and Amber. MuMu gameplay requires local testing." \
             Alyp-macos-arm64.zip SHA256SUMS
