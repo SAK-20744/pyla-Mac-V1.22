@@ -1,4 +1,4 @@
-use super::{norm, relative, unit};
+use super::{motion::Body, norm, relative, unit};
 use crate::{
     settings::{Entry, Point},
     vision::{Detection, Terrain},
@@ -35,7 +35,15 @@ fn intercept(offset: Point, velocity: Point, speed: f64, reach: f64) -> Option<P
     if flight * speed > reach + 1e-9 {
         return None;
     }
-    Some([x + vx * flight, y + vy * flight])
+    Some(
+        Body {
+            position: offset,
+            velocity: [vx, vy],
+            radius: 0.,
+        }
+        .advance(flight)
+        .position,
+    )
 }
 
 pub(super) struct Scene<'a> {

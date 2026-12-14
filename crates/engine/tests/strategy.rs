@@ -352,3 +352,18 @@ fn ally_follow_uses_continuous_screen_angles() -> anyhow::Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn support_anticipates_closing_distance_without_losing_fire() -> anyhow::Result<()> {
+    let mut duo = Duo::new()?;
+    duo.tick(1., &[("enemy", 0.725)])?;
+    let incoming = duo.tick(1.1, &[("enemy", 0.7025)])?;
+    assert_eq!(incoming.reason, "Backing away");
+    assert!(incoming.direction.unwrap()[0] < 0.);
+    assert_eq!(incoming.ability, Some("attack"));
+    let leaving = duo.tick(1.2, &[("enemy", 0.725)])?;
+    assert_ne!(leaving.reason, "Backing away");
+    duo.tick(1.25, &[])?;
+    assert_ne!(duo.tick(1.3, &[("enemy", 0.7025)])?.reason, "Backing away");
+    Ok(())
+}

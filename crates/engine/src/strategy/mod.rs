@@ -1,5 +1,6 @@
 mod gas;
 mod grid;
+mod motion;
 mod route;
 mod script;
 mod steering;
@@ -59,6 +60,7 @@ pub struct Tick<'a> {
 pub struct Strategy {
     target: Option<(Detection, f64)>,
     cube: Option<(Point, f64)>,
+    support_track: Option<(Point, f64)>,
     possession: Option<f64>,
     movement: Movement,
     reduction: Reduction,
@@ -426,6 +428,7 @@ impl Strategy {
             self.movement(None, tick.now);
             self.target = None;
             self.cube = None;
+            self.support_track = None;
             self.possession = None;
             return Ok(Decision {
                 reason: "Player not detected".into(),
@@ -508,6 +511,20 @@ impl Strategy {
             && let Some(actor) = targets.selected
         {
             targets.aim = unit(scene.offset(actor.point));
+        }
+        let previous_track = self.support_track.take();
+        if team_support(tick)
+            && !holding
+            && let Some(enemy) = targets.selected.filter(|o| o.label == "enemy")
+        {
+            let offset = scene.offset(enemy.point);
+            self.support_track = Some((offset, stamp));
+            if targets.threats.is_empty()
+                && let Some((previous, at)) = previous_track
+                && motion::approaching(previous, offset, stamp - at, tick.entry.retreat_range)
+            {
+                targets.threats.push(enemy.point);
+            }
         }
         let previous_cube = self.cube.take();
         self.target = targets.selected.map(|o| (*o, stamp));
