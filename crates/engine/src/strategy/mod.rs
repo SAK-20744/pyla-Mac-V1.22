@@ -594,7 +594,8 @@ impl Strategy {
         let mut targets = scene.select(tick.entry, holding, tracking);
         // select only retains an in-range, unobstructed candidate here. If
         // every predicted intercept failed, aim directly instead of rushing.
-        if (team_support(tick) || tick.ball)
+        let known_balanced = tick.entry.style == "balanced" && !tick.entry.brawler.is_empty();
+        if (team_support(tick) || tick.ball || known_balanced)
             && targets.aim.is_none()
             && let Some(actor) = targets.selected
         {

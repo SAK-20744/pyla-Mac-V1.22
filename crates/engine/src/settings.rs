@@ -116,7 +116,7 @@ impl Default for Entry {
             wins: 0,
             trophies: 0,
             abilities: ABILITIES.map(String::from).into(),
-            projectile_speed: 0.,
+            projectile_speed: 0.6,
             lob: false,
             super_reach: 0.43,
             super_lob: false,
@@ -670,9 +670,24 @@ mod tests {
     fn every_catalog_entry_can_round_trip_and_keep_individual_defaults() -> Result<()> {
         for row in CATALOG.values() {
             let s = Settings::parse(&format!("[[queue]]\nbrawler={}", row["name"]))?;
+            assert!(s.queue[0].projectile_speed > 0.);
             assert_eq!(s.queue[0].matches, 0);
             assert_eq!(s.queue[0].abilities, ABILITIES);
             assert_eq!(s, Settings::parse(&s.save(None)?)?);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn prediction_defaults_respect_explicit_speed_and_opt_out() -> Result<()> {
+        let pam = "[[queue]]\nbrawler='Pam'";
+        assert_eq!(Settings::parse("")?.queue[0].projectile_speed, 0.6);
+        assert_eq!(Settings::parse(pam)?.queue[0].projectile_speed, 0.688333);
+        for speed in [0., 0.48] {
+            let raw = format!("{pam}\nprojectile_speed={speed}");
+            let settings = Settings::parse(&raw)?;
+            assert_eq!(settings.queue[0].projectile_speed, speed);
+            assert_eq!(Settings::parse(&settings.save(None)?)?, settings);
         }
         Ok(())
     }

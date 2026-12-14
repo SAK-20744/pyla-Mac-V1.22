@@ -610,3 +610,20 @@ fn retreat_holds_fire_unless_enemy_or_both_allies_are_low() -> anyhow::Result<()
     assert_eq!(game.tick(1.3, &actors)?.ability, Some("attack"));
     Ok(())
 }
+
+#[test]
+fn balanced_pam_leads_by_default_and_respects_direct_aim() -> anyhow::Result<()> {
+    let run = |extra: &str| -> anyhow::Result<_> {
+        let mut game = Duo::new()?;
+        game.settings = Settings::parse(&format!("[[queue]]\nbrawler='Pam'\n{extra}"))?;
+        let enemy = [("enemy", 0.7)];
+        let first = game.tick_at(1., &enemy, 0.5)?.aim.unwrap();
+        let next = game.tick_at(1.1, &enemy, 0.51)?.aim.unwrap();
+        Ok((first, next))
+    };
+    let (first, lead) = run("")?;
+    let (initial, direct) = run("projectile_speed=0")?;
+    assert_eq!(first, initial);
+    assert!(lead[1] > direct[1]);
+    Ok(())
+}
