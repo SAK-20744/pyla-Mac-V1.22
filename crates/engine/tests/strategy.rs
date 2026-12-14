@@ -34,6 +34,8 @@ fn reference_strategy() -> anyhow::Result<()> {
     assert_eq!(lines.lines().count(), 1600);
     let mut current = usize::MAX;
     let mut engine = Strategy::default();
+    let mut smooth = Strategy::default();
+    let mut angled = 0;
     let mut source = None;
     let mut mismatch = 0;
     for (i, line) in lines.lines().enumerate() {
@@ -76,6 +78,7 @@ fn reference_strategy() -> anyhow::Result<()> {
             ));
             current = s;
             engine = Strategy::default();
+            smooth = Strategy::default();
         }
         let (frame, mask) = source.as_ref().unwrap();
         let objects: Vec<_> = objects
@@ -100,10 +103,12 @@ fn reference_strategy() -> anyhow::Result<()> {
             })
             .collect();
         let settings = Settings {
+            // The reference vectors capture the original eight-way controller.
+            smooth_movement: false,
             custom_priorities: priorities,
             ..Default::default()
         };
-        let output = engine.decide(&Tick {
+        let tick = Tick {
             frame,
             objects: &objects,
             terrain: Some(mask),
@@ -113,7 +118,25 @@ fn reference_strategy() -> anyhow::Result<()> {
             captured_at: now - 0.01,
             showdown: mode.ends_with("showdown"),
             ball: mode == "brawl_ball",
+        };
+        let output = engine.decide(&tick)?;
+        let continuous = smooth.decide(&Tick {
+            settings: &Settings {
+                smooth_movement: true,
+                ..settings.clone()
+            },
+            ..tick
         })?;
+        smooth.movement(continuous.direction, now);
+        if let Some([dx, dy]) = continuous.direction {
+            assert!(
+                (dx.hypot(dy) - 1.).abs() < 1e-8,
+                "invalid joystick at frame {i}"
+            );
+            if dx.abs().min(dy.abs()) > 1e-5 && (dx.abs() - dy.abs()).abs() > 1e-5 {
+                angled += 1;
+            }
+        }
         let aim = super_target(
             &objects,
             mask,
@@ -140,6 +163,7 @@ fn reference_strategy() -> anyhow::Result<()> {
         }
     }
     assert_eq!(mismatch, 0);
+    assert!(angled > 0);
     Ok(())
 }
 
@@ -237,11 +261,20 @@ impl Duo {
         now: f64,
         actors: &[(&'static str, f64)],
     ) -> anyhow::Result<alyp_engine::strategy::Decision> {
+        self.tick_at(now, actors, 0.5)
+    }
+
+    fn tick_at(
+        &mut self,
+        now: f64,
+        actors: &[(&'static str, f64)],
+        y: f64,
+    ) -> anyhow::Result<alyp_engine::strategy::Decision> {
         let objects = std::iter::once(("player", 0.5))
             .chain(actors.iter().copied())
             .map(|(label, x)| Detection {
                 label,
-                point: [x, 0.5],
+                point: [x, if label == "player" { 0.5 } else { y }],
                 score: 0.95,
                 bounds: [0.; 4],
             })
@@ -301,5 +334,21 @@ fn support_finishes_a_cube_pickup_through_a_brief_dropout() -> anyhow::Result<()
         "Backing away"
     );
     assert_eq!(duo.tick(2.15, &[mate])?.reason, "Moving toward an ally");
+    Ok(())
+}
+
+#[test]
+fn ally_follow_uses_continuous_screen_angles() -> anyhow::Result<()> {
+    let mut duo = Duo::new()?;
+    for degree in 0..360 {
+        let (dy, dx) = (degree as f64).to_radians().sin_cos();
+        let mate = [("teammate", 0.5 + 0.35 * dx * 9. / 16.)];
+        let result = duo.tick_at(1. + degree as f64, &mate, 0.5 + 0.35 * dy)?;
+        let [x, y] = result.direction.unwrap();
+        assert!(
+            (x - dx).hypot(y - dy) < 1e-6,
+            "{degree} degrees gave {x}, {y}"
+        );
+    }
     Ok(())
 }

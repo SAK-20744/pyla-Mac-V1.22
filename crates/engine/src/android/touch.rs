@@ -28,7 +28,7 @@ struct Bridge {
     process: Process,
     commands: Option<SyncSender<String>>,
     ack: Receiver<()>,
-    last_move: Option<(Point, f64)>,
+    last_move: Option<([usize; 2], f64)>,
     attack: Option<([usize; 2], f64)>,
 }
 
@@ -171,23 +171,24 @@ impl Bridge {
         origin: Point,
     ) -> Result<()> {
         let at = now();
+        let endpoint = direction.map(|dir| offset(rect, origin, dir, 0.075));
         if let Some((last, sent)) = self.last_move {
             if direction.is_none() || at - sent >= 0.85 {
                 self.send(device, "up 0".into())?;
                 self.last_move = None;
-            } else if direction == Some(last) && at - sent < 0.35 {
+            } else if endpoint == Some(last) && at - sent < 0.35 {
                 return Ok(());
             }
         }
-        if let Some(dir) = direction {
+        if let Some(pixel) = endpoint {
             let start = if self.last_move.is_none() {
                 format!("at 0 {}\n", pair(rect.pixels(origin)))
             } else {
                 String::new()
             };
-            let end = pair(offset(rect, origin, dir, 0.075));
+            let end = pair(pixel);
             self.send(device, format!("{start}at 0 {end}"))?;
-            self.last_move = Some((dir, at));
+            self.last_move = Some((pixel, at));
         }
         Ok(())
     }

@@ -2,6 +2,7 @@ mod gas;
 mod grid;
 mod route;
 mod script;
+mod steering;
 mod targets;
 
 use crate::{
@@ -617,15 +618,20 @@ impl Strategy {
         } else {
             movement_path(planner, &scene, objective, dest, decision.aim)
         };
+        decision.direction = if tick.settings.smooth_movement && gas.is_none() {
+            steering::direction(&grid, mask, &scene, &path, (!retreat).then_some(dest.0))
+        } else {
+            step(&path).and_then(unit)
+        };
         if check_color {
-            gas = cloud(&scene, tick.frame, gas, step(&path));
+            gas = cloud(&scene, tick.frame, gas, decision.direction);
         }
         if let Some(danger) = gas {
             path = escape(planner, &scene, &targets.threats, danger, true);
             dest.1 = "Avoiding Showdown gas";
+            decision.direction = step(&path).and_then(unit);
         }
         decision.reason = dest.1.into();
-        decision.direction = step(&path).and_then(unit);
         decision.path = path.iter().map(|&p| grid.center(p)).collect();
         Ok(decision)
     }

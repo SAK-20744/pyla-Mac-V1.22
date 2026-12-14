@@ -213,6 +213,11 @@ export function SettingsPanel({
           </div>
         )}
         <Disclosure title="Advanced performance">
+          <label className="checkbox-label">
+            <Checkbox checked={doc.smooth_movement !== false}
+              onCheckedChange={(checked) => update("smooth_movement", checked)} />
+            Smooth movement (360° steering on clear paths)
+          </label>
           {((doc.provider ?? "auto") === "auto"
             ? installed?.some(key => key === "cuda" || key === "dml")
             : ["cuda", "dml"].includes(doc.provider)) && (
