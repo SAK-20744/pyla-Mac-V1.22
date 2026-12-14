@@ -1,0 +1,57 @@
+name: Publish Apple Silicon ZIP
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/apple-silicon.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    runs-on: macos-15
+    env:
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - run: test "$(uname -m)" = arm64
+      - run: command -v nasm || brew install nasm
+      - run: npm ci --prefix desktop
+      - run: cargo xtask test
+      - run: cargo xtask package
+      - run: cd dist && shasum -a 256 Alyp-macos-arm64.zip > SHA256SUMS
+      - uses: actions/upload-artifact@v6
+        with:
+          name: mac-archive
+          path: |
+            dist/Alyp-macos-arm64.zip
+            dist/SHA256SUMS
+          if-no-files-found: error
+          compression-level: 0
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: mac-archive
+      - run: sha256sum -c SHA256SUMS
+      - name: Publish tested archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "mac-${GITHUB_SHA:0:12}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest \
+            --title "Apple Silicon build ${GITHUB_SHA:0:12}" \
+            --notes "macOS 15 or newer. Extract Alyp-macos-arm64.zip and move Alyp.app to Applications. Ad-hoc signed, without Apple notarization. This is an experimental fork. MuMu gameplay requires local testing." \
+            Alyp-macos-arm64.zip SHA256SUMS
