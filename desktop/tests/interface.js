@@ -100,7 +100,7 @@ async (session) => {
     fill(field(), size);
     await until(() => field().value === size, "File name was not accepted");
     field().form.requestSubmit();
-    await until(() => !find(".file-footer"), "Profile export failed");
+    await until(() => !find(".file-footer") && exportButton()?.disabled === false, "Profile export did not finish");
   };
   const checkLanguages = async (api, firstRun) => {
     const trigger = () => find(".language-setting button");
@@ -345,10 +345,12 @@ async (session) => {
     await checkCalibration(navigate, api, session ? "wide" : init.displayName ? "compact" : "normal");
     await appearance();
     if (init.displayName) await checkLanguages(api, false);
-    const dancer = find(".personalization-card [role=checkbox]");
-    check(dancer, "Dancer option missing");
-    if (init.sidebarDancer) dancer.click();
-    await until(() => dancer.getAttribute("aria-checked") === "false" && !find(".sidebar-art img"), "Dancer not disabled");
+    const dancer = () => find(".personalization-card [role=checkbox]:not([data-disabled])");
+    await until(dancer, "Dancer option unavailable");
+    check(dancer().getAttribute("aria-checked") === String(init.sidebarDancer), "Wrong initial dancer preference");
+    if (init.sidebarDancer) dancer().click();
+    await until(() => dancer()?.getAttribute("aria-checked") === "false" && !find(".sidebar-art img"), "Dancer not disabled");
+    check((await api("init")).sidebarDancer === false, "Dancer preference not saved");
     const options = [...document.querySelectorAll(".theme-choice")].map((item) => item.dataset.theme);
     check(options.length === 9, "Unexpected theme count");
     for (const theme of options.filter((item) => item !== "ocean").concat("ocean")) {

@@ -9,6 +9,7 @@ permissions:
 
 env:
   CARGO_INCREMENTAL: '0'
+  MACOSX_DEPLOYMENT_TARGET: '15.0'
 
 jobs:
   package:
@@ -16,7 +17,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - runner: macos-15
+          - runner: macos-latest
             arch: arm64
           - runner: macos-15-intel
             arch: x86_64
