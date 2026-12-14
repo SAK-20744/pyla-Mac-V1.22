@@ -4,7 +4,11 @@
 
 Alyp plays Brawl Stars on an Android phone or emulator. Pick your brawlers, set a target for each one, and start the queue from your computer.
 
-## Download
+## Pyla 1.2.2 on macOS
+
+[Build this fork, import settings and test with MuMu](docs/pyla-mac.md). The guide includes offline checks, CPU and Core ML benchmarks, and known compatibility gaps.
+
+## Upstream downloads
 
 [Windows x64](https://github.com/sonREvenge/Alyp/releases/latest/download/Alyp-windows-x64.zip) · [Mac with Apple silicon](https://github.com/sonREvenge/Alyp/releases/latest/download/Alyp-macos-arm64.zip) · [Mac with Intel](https://github.com/sonREvenge/Alyp/releases/latest/download/Alyp-macos-x86_64.zip)
 

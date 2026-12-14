@@ -1,0 +1,131 @@
+# Pyla 1.2.2 compatibility on Apple Silicon
+
+This fork still builds Alyp, a Rust engine and Tauri desktop app. The download links for upstream Alyp in the README predate these changes. Build this checkout to get the new commands.
+
+## Install from main
+
+Use macOS 15 or newer, an Apple Silicon Mac, a native Terminal and Homebrew. If Xcode Command Line Tools are missing, run `xcode-select --install` and finish the installer first. Run the commands below in one shell. The first build needs internet access for dependencies, Android platform tools, ONNX Runtime, OCR and FFmpeg.
+
+```sh
+uname -m    # expect arm64
+brew install cmake nasm node@24 rustup
+export PATH="$(brew --prefix node@24)/bin:$HOME/.cargo/bin:$(brew --prefix rustup)/bin:$PATH"
+git clone --branch main https://github.com/SAK-20744/pyla-Mac-V1.22.git
+cd pyla-Mac-V1.22
+rustup toolchain install 1.98.0 --profile minimal --component rustfmt,clippy
+rustc -vV   # expect host aarch64-apple-darwin
+node -v     # expect v24
+npm ci --prefix desktop
+cargo xtask test
+cargo xtask package
+```
+
+Check each command for errors before continuing. With an existing rustup installation, omit rustup from the brew command and keep the existing rustup directory on PATH. For an existing clean clone, use `git switch main && git pull --ff-only` in place of cloning. The package command verifies the archive. Extract to a fresh directory to avoid replacing an installed copy.
+
+```sh
+RUN="$(mktemp -d "$HOME/Alyp-test.XXXXXX")"
+ditto -x -k dist/Alyp-macos-arm64.zip "$RUN"
+APP="$RUN/Alyp.app/Contents/MacOS/Alyp"
+export ALYP_DATA="$RUN/Alyp-data"
+file "$APP"
+"$APP" doctor
+```
+
+Expect a native arm64 binary, Rust engine and a provider in the doctor report. Keep the entire app bundle together. To install permanently, drag the tested bundle into Applications under a unique name. The test workspace is separate from your regular data. Unset ALYP_DATA after testing. To run without packaging, use `cargo xtask dev` from the checkout.
+
+## Optional settings import
+
+Point CFG at the cfg folder inside cfgs_and_internal. Adjust the example below to match your download location. The original folder stays outside the checkout and start.bat is unnecessary. Use the full, unsuffixed files. The two shorter override fragments are ignored. The following command refuses to replace an existing file.
+
+```sh
+CFG="$HOME/Downloads/Pyla/cfgs_and_internal/cfg"
+"$APP" import-pyla "$CFG" --output "$RUN/imported.toml"
+PROFILE="$RUN/imported.toml"
+```
+
+Without an import, set `PROFILE="$PWD/profile.toml"`. A converted profile is a new profile with Alyp defaults for unsupported settings. Review the controls in particular. To open it use `"$APP" --config "$PROFILE" desktop`.
+
+| Source file | Imported values |
+| --- | --- |
+| general_config.toml | Numeric max FPS and threads, duration, package. Auto retains Alyp defaults. |
+| bot_config.toml | Entity and gamemode confidence, play again on win |
+| buttons_config.toml | Five gameplay buttons normalized from 1920 × 1080 |
+| time_thresholds.toml | Frozen screen and no-detection restart intervals in whole seconds |
+| debug_settings.toml | Mbps converted to bits/s, Showdown exit, auto/CPU/Core ML provider names in lowercase |
+
+The supplied thresholds were 0.7 for entities and 0.5 for objectives. Existing profiles without `objective_confidence` follow `confidence`. Change them in **Settings → Device & performance → Advanced performance**. Remove the optional key from TOML to link the thresholds again. Restart the session after changing settings.
+
+## Offline acceptance tests
+
+Run from the repository root with APP, RUN and PROFILE set as above. No emulator is required.
+
+```sh
+IMG="$PWD/desktop/tests/fixtures/training-controls.png"
+"$APP" --config "$PROFILE" replay "$IMG" --output "$RUN/overlay.png" > "$RUN/frame.jsonl"
+"$APP" --config "$PROFILE" replay "$IMG" --summary
+open "$RUN/overlay.png"
+for provider in cpu coreml; do
+  "$APP" --config "$PROFILE" benchmark "$IMG" --provider "$provider" --pan --warmup 5 --frames 120 > "$RUN/$provider.json"
+  cat "$RUN/$provider.json"
+done
+"$APP" --config "$PROFILE" benchmark "$IMG" --provider cpu --pan --verify-terrain --frames 30
+```
+
+The fixture should show a player. Compare the actual reported provider, median, p95, p99, over-budget frames and terrain reuse. Check provider fallback before attributing results to Core ML. The pan is synthetic. Repeat with an actual recording, using the same file and settings on both providers. The verification run compares cached terrain with full recomputation. Review any changed controls.
+
+```sh
+VIDEO="$HOME/Movies/match.mp4"   # substitute your own video or Alyp recording ZIP
+"$APP" --config "$PROFILE" replay "$VIDEO" --summary --output "$RUN/annotated.mp4" > "$RUN/summary.json"
+cat "$RUN/summary.json"
+```
+
+Omit --config to replay an Alyp ZIP with its embedded settings. Summary mode avoids materializing per-frame JSON reports, counts detections across frames rather than unique players, and keeps one timing value per frame. Its nearest-rank percentiles include the first frame, menu frames and decision time, excluding decoding, initial model construction and overlay encoding. Compare warmed benchmark runs for sustained speed. Playback simulates controls. Default JSONL can contain private recording data.
+
+## MuMu checks on your Mac
+
+1. Start MuMuPlayer or MuMuPlayer Pro from Applications. Enable ADB in the emulator settings if disabled. Start one instance, open Brawl Stars in landscape, and leave visible motion on screen. Accept the debugging prompt on your own instance.
+2. Run `"$APP" devices`. The Mac detector checks for mumu-cli or mumutool in the app bundle, queries instance information and has a 16384 fallback. If missing, use the ADB port displayed for your instance. For example, run `"$APP" connect 127.0.0.1:16384` only if that is the correct port, then repeat devices. Do not assume the Windows configuration's 5555 port.
+3. Replace the example serial with the exact first column for the connected device.
+
+```sh
+SERIAL="127.0.0.1:16384"
+"$APP" --config "$PROFILE" doctor --device "$SERIAL"
+"$APP" --config "$PROFILE" device-benchmark --device "$SERIAL" | tee "$RUN/mumu.json"
+"$APP" --config "$PROFILE" desktop
+```
+
+Check that the game is visible, capture dimensions match your instance and the provider is the one you intended. In **Debug → Run benchmark**, compare capture FPS, longest frame gap, median and p95 inference against the target. At 20 FPS the budget is 50 ms. A still screen can suppress frames. ADB round trip measures a shell echo, not touch-to-display delay. Inference is repeated on the last frame. Neither diagnostic sends gameplay touches.
+
+Before a live test, verify the selected device and queue. For a custom layout run `"$APP" calibrate --device "$SERIAL" --output "$RUN/calibrated.toml"` and follow the prompts. Review the resulting controls and viewport against your profile. Verify start, pause, resume and stop in a practice session with a built-in style first. Confirm that stopping releases controls. Keep recordings, account data and reports private.
+
+## Reference comparison and remaining gaps
+
+All three supplied ONNX graphs have identical SHA-256 hashes to the pre-existing FP32 files listed in [model provenance](../assets/models/SOURCES.md). No replacement weights or runtime conversion are needed. Entity and terrain metadata match. The objective metadata uses a different keypoint name and description, but the class order, dimensions and underlying graph match. All three inputs use normalized RGB, planar float32 and centered letterboxing with 114 padding.
+
+| Reference | Bundled equivalent | Validated CPU output |
+| --- | --- | --- |
+| mainInGameModel | entities | 640 × 384 input, 13 × 5040 output, six classes and one ground keypoint |
+| gamemode_elements_640x384 | objectives | 640 × 384 input, 11 × 5040 output, four classes and one keypoint |
+| terrain_deploy_832x480 | terrain | 832 × 480 class IDs and confidence, 15 classes including gas |
+
+The objective threshold is applied during the existing decoding pass, including paired CPU inference. There is no extra model call. Alyp retains its own preprocessing, terrain reuse policy, optimized graphs and Core ML path. Equal weights do not establish identical postprocessing or behavior.
+
+| Reference group | Coverage and limits |
+| --- | --- |
+| Desktop JS, HTML, CSS and translations | Native Alyp settings and benchmark views expose separate thresholds, frame budget misses and longest capture gap. The Windows UI, localization catalog and live touch-delay test are not ported. |
+| Lobby, button, time and debug files | Only the table above is converted. Alyp retains its own templates, HUD crops, terrain cadence, capture backend and controls. A Windows MuMu switch does not enable a macOS plugin. |
+| History, roster, instance, usage and webhook files | The CSV contains a header without sample matches. Alyp retains its own history, catalog, queue import and storage. Account identifiers, service settings, webhook values and telemetry are excluded. |
+| Playstyles and skeleton | The isolated worker exposes objective ground points, indicator tips and bush membership using Alyp's existing geometry. Point lists are nearest first. Script option lookups can use script defaults. There is no option editor or automatic import of a selected script. |
+| Windows executables, Python extensions, DLLs, launcher and opaque binaries | Inventory only. These are not Mac dependencies. The supplied material does not provide the full backend source, documented binary mapping, projectile model contract or proprietary service implementation. No payloads were unpacked into this project. |
+
+Keep the original distribution outside the repository. Use the ignored pyla-local directory only for temporary local work. Never stage private profiles, logs, screenshots, models, scripts or tokens. The checked-in helpers.pyla is Alyp's existing worker code, separate from imported user scripts.
+
+## Validation scope
+
+The Linux checks used a supplied settings directory, the repository training image, a six-frame MP4 generated from that image, ONNX Runtime CPU, and a simulated ADB device. The two replay modes agreed on six player detections and 24 enemy spawnables. The overlay retained six frames. This checks the data path, not accuracy on a moving match. Debug builds on a virtual CPU exceeded the 20 FPS processing budget. These measurements do not predict Apple Silicon throughput.
+
+A separate 12-frame CPU pan test reused terrain nine times. On those nine frames the cached masks differed from full recomputation by up to 6.21% of pixels. Simulated controls agreed on all twelve frames. Keep the existing cache settings until evaluated on moving gameplay.
+
+All seven reference scripts passed the isolated worker's compile step. None completed the synthetic trial tick with the supplied minimal context. Failures included unsupported operations, missing brawler speed and missing frame receipt time. Other gaps include world projection, path planning, projectile tracking, HUD identity data and per-style option overrides. Do not rely on those scripts for live play. Use built-in styles until a script passes offline replay. The skeleton specifies interfaces and contains placeholders. It lacks the full implementation.
+
+A native macOS package, Core ML, real MuMu capture, input timing, sustained FPS and end-to-end gameplay remain local acceptance checks. A short real recording with visible objectives and an anonymized history sample would allow more representative regression tests.
