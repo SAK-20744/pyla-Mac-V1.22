@@ -1,7 +1,7 @@
 name: Build and test
 on:
   push:
-    branches: ['**']
+    branches-ignore: [main, macos-desktop]
   pull_request:
 
 permissions:
@@ -15,10 +15,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-latest, macos-latest]
+        os: [macos-15]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v6
+      - run: test "$(uname -m)" = arm64
       - uses: actions/setup-node@v6
         with:
           node-version: '24'

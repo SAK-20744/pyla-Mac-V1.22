@@ -18,14 +18,13 @@ jobs:
         include:
           - runner: macos-15
             arch: arm64
-          - runner: macos-15-intel
-            arch: x86_64
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-node@v6
         with:
           node-version: '24'
+      - run: test "$(uname -m)" = arm64
       - run: command -v nasm || brew install nasm
       - run: npm ci --prefix desktop
       - run: cargo xtask test

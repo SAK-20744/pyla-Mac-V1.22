@@ -3,7 +3,11 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['.github/workflows/apple-silicon.yml']
+    paths-ignore: ['**.md']
+
+concurrency:
+  group: native-apple-silicon-main
+  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -11,7 +15,7 @@ permissions:
 jobs:
   build:
     if: github.ref == 'refs/heads/main'
-    runs-on: macos-latest
+    runs-on: macos-15
     env:
       CARGO_INCREMENTAL: '0'
     steps:

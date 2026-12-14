@@ -1,9 +1,6 @@
 name: Publish Apple Silicon ZIP (Intel host)
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths: ['.github/workflows/arm-cross.yml']
 
 permissions:
   contents: read
@@ -11,7 +8,8 @@ permissions:
 
 jobs:
   build:
-    if: github.ref == 'refs/heads/main'
+    # Paused while testing exclusively on native Apple Silicon.
+    if: 'false'
     runs-on: macos-15-intel
     env:
       CARGO_INCREMENTAL: '0'
