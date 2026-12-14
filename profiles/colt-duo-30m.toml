@@ -1,0 +1,18 @@
+# Select Colt and Duo Showdown in MuMu before starting.
+# Stop after 30 minutes, or sooner if the match goal is reached.
+game_mode = "duo_showdown"
+minutes = 30
+provider = "auto"
+combat_fps = 20
+confidence = 0.7
+default_playstyle = "support"
+play_again_on_win = false
+
+[[queue]]
+brawler = "Colt"
+matches = 20
+reach = 0.50556
+super_reach = 0.65185
+retreat_range = 0.34
+# Initial estimate in screen heights per second, for testing lateral lead.
+projectile_speed = 0.80
