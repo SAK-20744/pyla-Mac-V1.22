@@ -1,4 +1,5 @@
 mod ball;
+mod damage;
 mod gas;
 mod grid;
 mod motion;
@@ -74,6 +75,7 @@ pub struct Strategy {
     cube: Option<(Point, f64)>,
     senses: perception::Perception,
     reserve: reserve::Reserve,
+    damage: damage::Escape,
     portal_since: Option<f64>,
     support_track: Option<(Point, f64)>,
     possession: Option<f64>,
@@ -494,6 +496,7 @@ impl Strategy {
             self.target = None;
             self.cube = None;
             self.senses.reset();
+            self.damage = Default::default();
             self.reserve = Default::default();
             self.support_track = None;
             self.possession = None;
@@ -605,6 +608,7 @@ impl Strategy {
             && !holding
             && tick.settings.read_badges
             && matches!(tick.entry.style.as_str(), "balanced" | "support");
+        let mut health = None;
         let recovering = if conserve {
             let (hp, ammo) = if enhanced {
                 (self.senses.health, self.senses.ammo)
@@ -612,6 +616,7 @@ impl Strategy {
                 let player = [pos[0] * ratio, pos[1]];
                 perception::badge(tick.frame, player, "player").unzip()
             };
+            health = hp;
             self.reserve.update(stamp, hp, ammo)
         } else {
             self.reserve = Default::default();
@@ -756,6 +761,27 @@ impl Strategy {
             decision.path = path.iter().map(|&p| grid.center(p)).collect();
             return Ok(decision);
         }
+        if !holding
+            && !near_gas
+            && gas.is_none()
+            && let Some(path) = self.damage.route(
+                &scene,
+                planner,
+                health,
+                stamp,
+                targets.foe.map(|actor| actor.point),
+            )
+        {
+            decision.reason = "Leaving damage zone".into();
+            decision.direction = step(&path).and_then(unit);
+            decision.path = path.iter().map(|&p| grid.center(p)).collect();
+            if decision.target_label != Some("enemy") {
+                decision.aim = None;
+                decision.ability = None;
+                decision.target_label = None;
+            }
+            return Ok(decision);
+        }
         let objective = if !holding && !retreat && !recovering && gas.is_none() {
             let visible = Objective::choose(&scene, planner, origin, tick);
             if !team_support(tick) {
@@ -897,6 +923,20 @@ impl Strategy {
             path = escape(planner, &scene, &targets.threats, danger, true);
             dest.1 = "Avoiding Showdown gas";
             decision.direction = step(&path).and_then(unit);
+        }
+        if tick.settings.smooth_movement
+            && !near_gas
+            && gas.is_none()
+            && grid.safe_ground(origin)
+            && path
+                .iter()
+                .skip(1)
+                .take(2)
+                .any(|&p| grid.cost(p) > 1. && damage::marked(&scene, grid.center(p)))
+        {
+            decision.direction = None;
+            dest.1 = "Waiting outside damage zone";
+            path = Arc::default();
         }
         decision.reason = dest.1.into();
         decision.path = path.iter().map(|&p| grid.center(p)).collect();

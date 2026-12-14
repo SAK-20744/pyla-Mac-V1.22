@@ -627,3 +627,46 @@ fn balanced_pam_leads_by_default_and_respects_direct_aim() -> anyhow::Result<()>
     assert!(lead[1] > direct[1]);
     Ok(())
 }
+
+#[test]
+fn leave_damage_before_collecting_or_healing() -> anyhow::Result<()> {
+    let mut game = Duo::new()?;
+    let cube = [("power_cube", 0.7)];
+    let map = Arc::make_mut(&mut game.terrain.data);
+    for row in map.chunks_mut(256).take(90).skip(54) {
+        row[118..151].fill(12);
+    }
+    let exit = game.tick(1., &cube)?;
+    assert_eq!(exit.reason, "Leaving damage zone");
+    assert!(exit.direction.unwrap()[0] < 0.);
+    assert!(exit.path.last().unwrap()[0] < 118. / 256.);
+    Arc::make_mut(&mut game.terrain.data).fill(0);
+    assert_eq!(game.tick(1.1, &cube)?.reason, "Leaving damage zone");
+    assert_eq!(game.tick(1.6, &cube)?.reason, "power_cube");
+    Ok(())
+}
+
+#[test]
+fn falling_health_after_a_fight_overrides_stationary_recovery() -> anyhow::Result<()> {
+    let mut game = Duo::new()?;
+    let bar = |fill: usize| {
+        let mut pixels = vec![0; 640 * 360 * 3];
+        for y in 120..124 {
+            for x in 300..300 + fill {
+                pixels[3 * (y * 640 + x) + 1] = 200;
+            }
+        }
+        Frame::bgr(640, 360, pixels)
+    };
+    game.frame = bar(14)?;
+    game.tick(1., &[("enemy", 0.7)])?;
+    game.frame = bar(9)?;
+    let exit = game.tick(1.1, &[])?;
+    assert_eq!(exit.reason, "Leaving damage zone");
+    assert!(exit.direction.is_some());
+    assert_eq!(exit.ability, None);
+    assert_eq!(game.tick(1.4, &[])?.direction, exit.direction);
+    game.tick(2., &[])?;
+    assert_eq!(game.tick(2.1, &[])?.reason, "Recovering health");
+    Ok(())
+}

@@ -230,3 +230,9 @@ Use an Apple Silicon release that includes reserve.rs and portal.rs. Keep your p
 - With a trophy target and Play again enabled, check a win, another win, then a loss. Verify the lobby count before expecting another match below the target or a queue advance at or above it. Check both a single Play Again label and two separate OCR words.
 
 These are local validation steps. A packaged application passing startup tests does not establish in-game recognition accuracy or win rates.
+
+### Persistent damage
+
+Check the status after a fight near a damaging area. “Leaving damage zone” should take priority over standing still to heal or collecting a cube. With smooth movement enabled, “Waiting outside damage zone” means the next steps would enter marked damage. Gas escape still takes priority.
+
+The model supplies a generic damage mask. It has no dedicated Ziggy Super class. In Balanced or Support Showdown with badge reading enabled, a health drop of at least six percentage points within 650 ms without a visible foe also triggers a short move. This fallback can react to an unseen attacker and cannot identify the edge of an unmarked effect. Confirm behavior on a local recording before relying on it.
