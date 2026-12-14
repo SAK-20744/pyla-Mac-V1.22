@@ -158,3 +158,22 @@ The supplied configuration sets projectile detection to off. The three ONNX clas
 The script bridge remains a separate constraint. Alyp passes action names to native combat and uses its own aim direction. Pyla scripts can supply explicit relative aim coordinates. The current helper does not implement those arguments. Alyp measures many distances relative to the viewport or in reference pixels. The supplied API also describes perspective-aware ground tiles and persistent map coordinates. Directly copying constants between these units would change spacing.
 
 See the native [selector](../crates/engine/src/strategy/targets.rs), [movement planner](../crates/engine/src/strategy/mod.rs), [combat dispatcher](../crates/engine/src/combat.rs) and [worker helpers](../crates/playstyle/src/helpers.pyla).
+
+## Spike Duo movement test
+
+After the install steps, start one MuMu instance and select Spike and Duo Showdown manually. Copy the profile into the temporary test directory so edits stay separate from the checkout.
+
+```sh
+PROFILE="$RUN/spike.toml"
+cp profiles/spike-duo-1000.toml "$PROFILE"
+"$APP" devices
+"$APP" --config "$PROFILE" desktop
+```
+
+Verify the connected instance, Support style, Duo Showdown mode, 30-minute limit and absolute 1,000 trophy target. Test in a friendly match first. The 0.48 projectile speed is a starting estimate. The profile does not measure speed or select the map.
+
+- Follow a teammate diagonally across an open lane. Under Advanced performance, switch Smooth movement off between runs to compare with the original eight directions. The setting defaults to on. The planner still uses grid steps during emergency gas escapes and when no safe shortcut exists. Touch resolution limits the angles MuMu receives.
+- Watch an enemy cross the edge of attack range. With explicit Duo or Trio Showdown and Support selected, check for a direct shot when prediction runs out of range and a clear shot is available. Watch for unnecessary pursuit beyond reach.
+- Have a teammate open a crate and walk away. Check whether a detected nearby cube stays the destination during a brief detection gap. Memory lasts at most 250 ms and uses the last screen position. A cube missed entirely cannot be recovered this way.
+
+For comparisons use the same map, teammates and loadout. Record the number of opportunities, stalls, missed shots and placements for each setting. Switching steering off isolates movement only. Use the prior build for a full comparison. Automated tests cover simulated decisions. Win rate and MuMu touch behavior require live evaluation.
