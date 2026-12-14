@@ -130,6 +130,10 @@ pub(super) fn health(f: &Frame, p: Point) -> Option<f64> {
     badge(f, p, "player").map(|b| b.0)
 }
 
+pub(super) fn player_readings(f: &Frame, player: Point) -> (Option<f64>, Option<u8>) {
+    badge(f, player, "player").map_or((None, None), |(hp, ammo)| (Some(hp), ammo))
+}
+
 pub(super) fn badge(f: &Frame, [px, py]: Point, label: &str) -> Option<(f64, Option<u8>)> {
     let h = f.h as f64;
     let x = (px * h) as usize;
@@ -287,11 +291,11 @@ impl Perception {
             dt,
             false,
         );
-        let badge = tick
-            .settings
-            .read_badges
-            .then(|| badge(f, player, "player"));
-        (self.health, self.ammo) = badge.flatten().unzip();
+        (self.health, self.ammo) = if tick.settings.read_badges {
+            player_readings(f, player)
+        } else {
+            (None, None)
+        };
         if tick.settings.projectile_dodge {
             self.shots = associate(
                 &self.shots,
@@ -356,6 +360,12 @@ impl Track {
 mod tests {
     use super::*;
     #[test]
+    fn absent_player_badge_does_not_imply_empty_ammo() {
+        let blank = Frame::bgr(640, 360, vec![0; 640 * 360 * 3]).unwrap();
+        assert_eq!(player_readings(&blank, [319. / 360., 0.5]), (None, None));
+    }
+
+    #[test]
     fn read_ammo_with_blended_edges_and_reject_damage_flash() {
         let mut data = vec![0; 640 * 360 * 3];
         for y in 120..124 {
@@ -373,7 +383,9 @@ mod tests {
                 }
             }
             let frame = Frame::bgr(640, 360, pixels).unwrap();
-            badge(&frame, [319. / 360., 0.5], "player").unwrap().1
+            let (hp, ammo) = player_readings(&frame, [319. / 360., 0.5]);
+            assert!(hp.is_some());
+            ammo
         };
         assert_eq!(read([20, 91, 227]), Some(1));
         assert_eq!(read([57, 35, 28]), Some(0));

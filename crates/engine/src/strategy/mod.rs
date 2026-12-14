@@ -614,7 +614,7 @@ impl Strategy {
                 (self.senses.health, self.senses.ammo)
             } else {
                 let player = [pos[0] * ratio, pos[1]];
-                perception::badge(tick.frame, player, "player").unzip()
+                perception::player_readings(tick.frame, player)
             };
             health = hp;
             self.reserve.update(stamp, hp, ammo)
