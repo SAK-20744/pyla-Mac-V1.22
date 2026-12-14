@@ -55,5 +55,5 @@ jobs:
           gh release create "mac-${GITHUB_SHA:0:12}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest \
             --title "Apple Silicon build ${GITHUB_SHA:0:12}" \
-            --notes "macOS 15 or newer. Extract Alyp-macos-arm64.zip and move Alyp.app to Applications. Ad-hoc signed, without Apple notarization. This build adds camera tracking, Support health recovery, opt-in red projectile detection and expanded local playstyle support. MuMu gameplay requires local testing." \
+            --notes "macOS 15 or newer. Extract Alyp-macos-arm64.zip and move Alyp.app to Applications. Ad-hoc signed, without Apple notarization. This build adds Eve water traversal, camera tracking, Support health recovery, opt-in red projectile detection and expanded local playstyle support. MuMu gameplay requires local testing." \
             Alyp-macos-arm64.zip SHA256SUMS

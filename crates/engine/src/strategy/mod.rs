@@ -441,6 +441,7 @@ impl Strategy {
                 ..Decision::default()
             });
         };
+        let mask = &self.reduction.movement_mask(mask, &tick.entry.brawler);
         let excluded = |o: &Detection| {
             if tick.ball {
                 matches!(o.label, "power_cube" | "box")

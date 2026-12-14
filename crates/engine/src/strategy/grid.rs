@@ -154,11 +154,35 @@ pub(super) struct Reduction {
     row: Vec<Tile>,
     tiles: Vec<Tile>,
     costs: Vec<f32>,
+    water_cache: Option<(Terrain, Terrain)>,
     last: Option<Terrain>,
     grid: Option<Arc<Grid>>,
 }
 
 impl Reduction {
+    // Share the same passability rules between route costs and direct steering.
+    // Keep the detector's mask intact for other brawlers and vision diagnostics.
+    pub fn movement_mask(&mut self, mask: &Terrain, brawler: &str) -> Terrain {
+        if !brawler.trim().eq_ignore_ascii_case("eve") {
+            self.water_cache = None;
+            return mask.clone();
+        }
+        if let Some((source, mapped)) = &self.water_cache
+            && source.w == mask.w
+            && source.h == mask.h
+            && Arc::ptr_eq(&source.data, &mask.data)
+        {
+            return mapped.clone();
+        }
+        let mut mapped = mask.clone();
+        if mask.data.contains(&4) {
+            let cells = mask.data.iter().map(|&id| if id == 4 { 0 } else { id });
+            mapped.data = Arc::new(cells.collect());
+        }
+        self.water_cache = Some((mask.clone(), mapped.clone()));
+        mapped
+    }
+
     pub fn grid(&mut self, terrain: &Terrain, ratio: f64, avoid_gas: bool) -> Arc<Grid> {
         let w = ((40. * ratio).round_ties_even() as usize).clamp(12, 1024);
         let dimensions = [terrain.w, terrain.h, w];
@@ -306,6 +330,31 @@ impl Grid {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn eve_crosses_water_but_still_respects_walls() {
+        let mut mask = Terrain {
+            w: 40,
+            h: 40,
+            data: Arc::new(vec![0; 1600]),
+        };
+        for row in Arc::make_mut(&mut mask.data).chunks_exact_mut(40) {
+            row[20] = 4;
+            row[35] = 1;
+            row[39] = 14;
+        }
+        let mut cache = Reduction::default();
+        let eve = cache.movement_mask(&mask, "Eve");
+        let reused = cache.movement_mask(&mask, "eve");
+        assert!(Arc::ptr_eq(&eve.data, &reused.data));
+        assert_eq!(eve.data[39], 14);
+        assert!(eve.clear([0.25, 0.5], [0.75, 0.5], true));
+        assert!(!eve.clear([0.25, 0.5], [0.95, 0.5], true));
+        assert_eq!(cache.grid(&eve, 1., false).cost([20, 20]), 1.);
+        let spike = cache.movement_mask(&mask, "Spike");
+        assert!(!spike.clear([0.25, 0.5], [0.75, 0.5], true));
+        assert_eq!(cache.grid(&spike, 1., false).cost([20, 20]), 0.);
+    }
+
     #[test]
     fn corner_and_water() {
         let mut m = Terrain {
