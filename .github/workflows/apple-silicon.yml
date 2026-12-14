@@ -24,6 +24,8 @@ jobs:
       - run: test "$(uname -m)" = arm64
       - run: command -v nasm || brew install nasm
       - run: npm ci --prefix desktop
+      - run: python3 -m unittest discover -s tools -p "test_analyze_session_log.py" -v
+      - run: python3 tools/motion_simulation.py -v
       - run: cargo xtask test
       - run: cargo xtask package
       - run: cd dist && shasum -a 256 Alyp-macos-arm64.zip > SHA256SUMS
