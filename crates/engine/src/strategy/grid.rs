@@ -317,7 +317,7 @@ impl Reduction {
     }
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(super) struct Grid {
     pub w: usize,
     pub h: usize,

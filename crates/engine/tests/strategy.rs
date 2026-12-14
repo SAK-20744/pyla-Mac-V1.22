@@ -550,3 +550,16 @@ fn peek_waits_for_a_clear_frame_and_leaves_lobs_alone() -> anyhow::Result<()> {
     assert_eq!(clear.aim, Some([1., 0.]));
     Ok(())
 }
+
+#[test]
+fn support_takes_a_detour_to_an_uncontested_cube_behind_a_defender() -> anyhow::Result<()> {
+    let mut duo = Duo::new()?;
+    duo.settings.queue[0].retreat_range = 0.2;
+    let detour = duo.tick(1., &[("enemy", 0.7), ("power_cube", 0.9)])?;
+    assert_eq!(detour.reason, "power_cube");
+    assert!(detour.path.iter().any(|p| (p[1] - 0.5).abs() > 0.1));
+    assert!(detour.direction.unwrap()[1].abs() > 0.1);
+    let clear = duo.tick(1.1, &[("power_cube", 0.9)])?;
+    assert_eq!(clear.direction, Some([1., 0.]));
+    Ok(())
+}

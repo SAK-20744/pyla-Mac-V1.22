@@ -6,6 +6,18 @@ This fork still builds Alyp, a Rust engine and Tauri desktop app. The download l
 
 Download the [latest Apple Silicon ZIP](https://github.com/SAK-20744/pyla-Mac-V1.22/releases/latest/download/Alyp-macos-arm64.zip) on macOS 15 or newer. Extract the archive and move Alyp.app to Applications. Quit any running copy of Alyp before launching the new build. Keep the original app separately for comparison. You can skip the source build below. In MuMu enable ADB, launch the game in landscape, then open Alyp and select your instance. Check the live preview and use Debug → Run benchmark.
 
+### Check a native build in MuMu
+
+Keep the working a78f8c3 app separately. Use the versioned ZIP from the same release as SHA256SUMS. With both files in a clean Downloads folder, run `cd ~/Downloads && shasum -a 256 -c SHA256SUMS` before extracting. Continue only if it prints `Alyp-macos-arm64.zip: OK`. If macOS blocks the first launch and you trust the verified build, use System Settings → Privacy & Security → Open Anyway.
+
+Use a friendly match. In Debug expand Frame details and record Delivery, Before processing, Vision and Decision alongside the preview. Preview frame age can include display delay. It does not measure the time until MuMu applies a touch.
+
+- With Spike, enable Super and Super ignores walls, set Super range to 0.4537 and compare targets near one quarter and three quarters of range. The farther target should produce a longer drag. Check a wall between you and the target separately.
+- With Eve, then Spike, select the same destination across water. Eve should take an open water route and Spike should go around. Neither should cross walls. The same water rule applies to Alli, Angelo, Juju, Shade and Wendy.
+- With smooth movement enabled, approach the edge of a wall using a direct attack. Look for Peeking around cover followed by a shot once the lane clears. Compare with a lob attack. Imported scripts control their own movement.
+- In Duo or Trio Showdown, use Balanced or Support. Compare one exposed cube with a sheltered pickup. The planner considers up to four nearby destinations and twelve visible enemies. It discounts groups of reachable cubes and adds costs where enemies can see the route. Cover is approximate and can fail against throwers. No opponent level, exact HP or damage estimate is used.
+- In Brawl Ball, compare an open goal to a blocked center with a clear side. Watch for Shooting at goal and Walking into goal. Test a teammate behind the carrier under pressure. Passes require forward progress. Goal recognition is experimental and depends on the centered red goal with a light chevron seen in the sample arena. Other themes and camera positions need verification.
+
 ### Verify motion and session diagnostics
 
 The initial approach prediction and log diagnostics shipped in a78f8c3d66fd. The tracking controls below require a newer build. In Playstyles choose Support. Select Duo or Trio Showdown explicitly, set a positive retreat range on the brawler and use a friendly match. For Spike, try 0.33 retreat, 0.4537 attack range and 0.48 projectile speed. Test a clear lane with one opponent approaching, then moving away. Look for earlier retreat with continued attacks when a clear shot exists. A missing detection should break the motion track.

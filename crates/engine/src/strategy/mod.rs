@@ -5,6 +5,7 @@ mod motion;
 mod navigation;
 mod peek;
 mod perception;
+mod pickups;
 mod route;
 mod script;
 mod steering;
@@ -110,6 +111,7 @@ struct Objective {
     point: Option<Point>,
     path: Path,
     alongside: bool,
+    pickup_grid: Option<Arc<Grid>>,
 }
 
 fn team_support(tick: &Tick) -> bool {
@@ -171,6 +173,7 @@ impl Objective {
             point: Some(point),
             path,
             alongside: false,
+            pickup_grid: None,
         })
     }
 
@@ -179,7 +182,7 @@ impl Objective {
         let mut points = std::collections::BTreeMap::new();
         for obj in scene.objects {
             let collect = match obj.label {
-                "power_cube" => !exposed_approach(scene, tick, obj.point),
+                "power_cube" => true,
                 "ball" => contact.is_none(),
                 _ => false,
             };
@@ -192,13 +195,23 @@ impl Objective {
         }
         if !points.is_empty() {
             let goals = points.keys().copied().collect();
-            let path = planner.find(origin, Route::Nearest(goals));
+            let mut pickup_grid = None;
+            let path = if pickups::enabled(tick)
+                && (points.len() > 1 || scene.objects.iter().any(|o| o.label == "enemy"))
+            {
+                let (path, field) = pickups::route(scene, tick, &planner.grid, origin, goals);
+                pickup_grid = Some(field);
+                path
+            } else {
+                planner.find(origin, Route::Nearest(goals))
+            };
             if let Some(obj) = path.last().and_then(|cell| points.get(cell)) {
                 return Some(Self {
                     target: Some(obj.label),
                     point: Some(obj.point),
                     path,
                     alongside: false,
+                    pickup_grid,
                 });
             }
         }
@@ -235,6 +248,7 @@ impl Objective {
             point: None,
             path,
             alongside,
+            pickup_grid: None,
         })
     }
 }
@@ -782,6 +796,10 @@ impl Strategy {
                 "Getting unstuck",
             );
         }
+        let pickup_grid = objective
+            .as_ref()
+            .filter(|goal| goal.point == Some(dest.0))
+            .and_then(|goal| goal.pickup_grid.clone());
         let mut path = if gas.is_some() {
             Arc::default()
         } else if retreat && !holding {
@@ -796,7 +814,8 @@ impl Strategy {
             movement_path(planner, &scene, objective, dest, decision.aim)
         };
         decision.direction = if tick.settings.smooth_movement && gas.is_none() {
-            steering::direction(&grid, mask, &scene, &path, (!retreat).then_some(dest.0))
+            let field = pickup_grid.as_ref().unwrap_or(&grid);
+            steering::direction(field, mask, &scene, &path, (!retreat).then_some(dest.0))
         } else {
             step(&path).and_then(unit)
         };
