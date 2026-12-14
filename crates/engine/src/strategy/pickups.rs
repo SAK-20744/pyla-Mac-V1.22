@@ -20,7 +20,7 @@ fn exposure(grid: &mut Grid, scene: &Scene, enemy: Point, radius: f64) {
         for x in cx.saturating_sub(span)..=(cx + span).min(grid.w - 1) {
             let cell = [x, y];
             let index = grid.index(cell);
-            if grid.costs[index] < 1. {
+            if grid.costs[index] <= 0. {
                 continue;
             }
             let p = grid.center(cell);
@@ -33,7 +33,8 @@ fn exposure(grid: &mut Grid, scene: &Scene, enemy: Point, radius: f64) {
             if d2 < limit * 0.25 {
                 grid.costs[index] = 0.;
             } else {
-                grid.costs[index] += (3. * (1. - d2 / limit)) as f32;
+                let risk = (3. * (1. - d2 / limit)) as f32;
+                grid.costs[index] = grid.costs[index].max(1.) + risk;
             }
         }
     }
@@ -56,7 +57,7 @@ pub(super) fn route(
     for enemy in enemies.take(12) {
         exposure(Arc::make_mut(&mut field), scene, enemy.point, danger);
     }
-    goals.retain(|&p| field.cost(p) == 1.);
+    goals.retain(|&p| field.safe_ground(p));
     let mut planner = Planner::new(field.clone());
     let mut best = Path::default();
     let mut lowest = f32::INFINITY;
@@ -126,6 +127,7 @@ mod tests {
         let mut grid = Grid {
             w: 40,
             h: 40,
+            fastest: 1.,
             costs: vec![1.; 1600],
             clearance: vec![],
         };

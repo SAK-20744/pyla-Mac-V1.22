@@ -563,3 +563,50 @@ fn support_takes_a_detour_to_an_uncontested_cube_behind_a_defender() -> anyhow::
     assert_eq!(clear.direction, Some([1., 0.]));
     Ok(())
 }
+
+#[test]
+fn pam_closes_on_boxes_without_shortening_combat_range() -> anyhow::Result<()> {
+    let mut game = Duo::new()?;
+    game.settings.queue[0].brawler = "Pam".into();
+    game.settings.queue[0].style = "balanced".into();
+    let far = game.tick(1., &[("box", 0.7)])?;
+    assert_eq!(far.reason, "Moving toward a box");
+    assert_eq!(far.ability, None);
+    assert_eq!(game.tick(1.1, &[("box", 0.6)])?.ability, Some("attack"));
+    assert_eq!(game.tick(1.2, &[("enemy", 0.7)])?.ability, Some("attack"));
+    Ok(())
+}
+
+#[test]
+fn retreat_holds_fire_unless_enemy_or_both_allies_are_low() -> anyhow::Result<()> {
+    let mut game = Duo::new()?;
+    game.settings.game_mode = "trio_showdown".into();
+    let actors = [("enemy", 0.75), ("teammate", 0.25), ("teammate", 0.375)];
+    let bars = |enemy, ally| {
+        let mut pixels = vec![0; 640 * 360 * 3];
+        for (left, fill, color) in [
+            (300, 10, [0, 200, 0]),
+            (460, enemy, [0, 0, 220]),
+            (140, 10, [230, 180, 0]),
+            (220, ally, [230, 180, 0]),
+        ] {
+            for y in 120..124 {
+                for x in left..left + fill {
+                    let i = 3 * (640 * y + x);
+                    pixels[i..i + 3].copy_from_slice(&color);
+                }
+            }
+        }
+        Frame::bgr(640, 360, pixels)
+    };
+    game.frame = bars(38usize, 38usize)?;
+    game.tick(1., &actors)?;
+    let safe = game.tick(1.1, &actors)?;
+    assert_eq!(safe.reason, "Backing away");
+    assert!(safe.ability.is_none());
+    game.frame = bars(8, 38)?;
+    assert_eq!(game.tick(1.2, &actors)?.ability, Some("attack"));
+    game.frame = bars(38, 8)?;
+    assert_eq!(game.tick(1.3, &actors)?.ability, Some("attack"));
+    Ok(())
+}

@@ -219,3 +219,14 @@ Verify the connected instance, Support style, Duo Showdown mode, 30-minute limit
 - Have a teammate open a crate and walk away. Check whether a detected nearby cube stays the destination during a brief detection gap. Memory lasts at most 250 ms and uses the last screen position. A cube missed entirely cannot be recovered this way.
 
 For comparisons use the same map, teammates and loadout. Record the number of opportunities, stalls, missed shots and placements for each setting. Switching steering off isolates movement only. Use the prior build for a full comparison. Automated tests cover simulated decisions. Win rate and MuMu touch behavior require live evaluation.
+
+### Showdown field checks on Apple Silicon
+
+Use an Apple Silicon release that includes reserve.rs and portal.rs. Keep your previous app as a backup. Quit Alyp, extract the new ZIP and move Alyp.app into Applications. Start the same MuMu instance and open Brawl Stars. In Alyp, select the existing MuMu device, Pam, Trio Showdown and Balanced or Support. Enable badge reading, smooth movement and Play again after a win. Select the same mode and brawler in the game.
+
+- On a clear approach, Pam should close to 0.24 screen heights before firing at a box. Her configured range still applies to enemies.
+- After two low health readings below 40%, look for retreat without ordinary attacks. At 90% HP the health hold clears. An empty three-slot meter while hurt can hold fire for up to five seconds or until all slots refill. A selected enemy at or below 25% HP or two nearby allies below 40% HP can override the hold in Trio. Teammate ammo is unavailable. Damage flashes and overlapping indicators can prevent readings.
+- Watch a long route with two matching visible blue or green pads and no enemies. Compare the approach and onward path with walking. The portal delay is an estimate. No off-screen pairing or cooldown recognition is available. Speed and slow tiles affect route costs, without estimating exact joystick speed.
+- With a trophy target and Play again enabled, check a win, another win, then a loss. Verify the lobby count before expecting another match below the target or a queue advance at or above it. Check both a single Play Again label and two separate OCR words.
+
+These are local validation steps. A packaged application passing startup tests does not establish in-game recognition accuracy or win rates.

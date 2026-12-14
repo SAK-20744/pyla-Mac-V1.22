@@ -3,7 +3,7 @@ use super::{Cell, Grid, Point, Scene, Terrain, gas, step, unit};
 // Walk the segment from the actual sub-cell position. A diagonal crossing
 // touches both side cells, so a shortcut can't squeeze between two walls.
 pub(super) fn open(grid: &Grid, from: Point, to: Point) -> bool {
-    let safe = |p| (0.9999..=1.0001).contains(&grid.cost(p)) && grid.gas_distance(p) > gas::MARGIN;
+    let safe = |p| grid.safe_ground(p) && grid.gas_distance(p) > gas::MARGIN;
     let mut p = grid.cell(from);
     let goal = grid.cell(to);
     let size = [grid.w as f64, grid.h as f64];
@@ -57,6 +57,16 @@ pub(super) fn direction(
             None
         }
     };
+    // Don't smooth away a faster lane chosen by the route search.
+    let ahead = path.iter().take(11).skip(1);
+    let boost = ahead.clone().position(|&p| grid.cost(p) < 0.98);
+    if let Some(i) = boost {
+        let lane = ahead.skip(i).take_while(|&&p| grid.cost(p) < 0.98);
+        if let Some(dir) = lane.last().and_then(|&p| toward(grid.center(p))) {
+            return Some(dir);
+        }
+        return fallback;
+    }
     if let Some(point) = destination.filter(|p| {
         p.iter().all(|v| (0.0..=1.0).contains(v)) && Some(&grid.cell(*p)) == path.last()
     }) && let Some(dir) = toward(point)
@@ -81,6 +91,7 @@ mod tests {
         let mut grid = Grid {
             w: 5,
             h: 5,
+            fastest: 1.,
             costs: vec![1.; 25],
             clearance: vec![gas::SAFE; 25],
         };

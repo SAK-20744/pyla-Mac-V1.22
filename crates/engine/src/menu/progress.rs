@@ -300,12 +300,12 @@ impl<R: Recognition> Menu<R> {
             .is_some_and(|(entry, _)| entry == self.matches.progress.index)
             && now - lobby.at >= 1.2;
         let again = if can_repeat && (result || transition) {
-            words::find(words, &["play again", "rejouer"], [0., 0.5, 1., 1.])
+            lobby::again(words)
         } else {
             None
         };
         let mut action = if let Some(button) = again {
-            lobby.action(now, "Play again after win", Some(button.point))
+            lobby.action(now, "Play again after win", Some(button))
         } else if can_repeat && result && now - lobby.at >= 3. {
             let point = [1300. / 1920., 990. / 1080.];
             lobby.action(now, "Play again after win", Some(point))
@@ -602,7 +602,8 @@ impl<R: Recognition> Menu<R> {
                 "Friendly battles do not award trophies. Use a match or win target.".into();
             return Ok(false);
         }
-        if self.in_lobby || returning {
+        let lost = self.outcome.as_deref().is_some_and(|value| !is_win(value));
+        if self.in_lobby || returning || lost {
             self.rematch = None;
         } else if self.matches.settings.play_again_on_win
             && !self.reconnecting

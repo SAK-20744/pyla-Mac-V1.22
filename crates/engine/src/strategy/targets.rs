@@ -132,6 +132,11 @@ impl<'a> Scene<'a> {
             if nearest.is_none_or(|(d, _)| distance < d) {
                 *nearest = Some((distance, obj));
             }
+            // Pam's spread wastes most of a burst at maximum range.
+            // Keep the box as a destination while closing the gap.
+            if rank == 2 && entry.brawler.trim().eq_ignore_ascii_case("Pam") && distance > 0.24 {
+                continue;
+            }
             if rank < 3
                 && (distance <= entry.reach || rank != 2 && distance < danger)
                 && (entry.lob || self.mask.clear(origin, obj.point, false))

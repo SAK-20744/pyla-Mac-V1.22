@@ -6,6 +6,8 @@ mod navigation;
 mod peek;
 mod perception;
 mod pickups;
+mod portal;
+mod reserve;
 mod route;
 mod script;
 mod steering;
@@ -71,6 +73,8 @@ pub struct Strategy {
     target: Option<(Detection, f64)>,
     cube: Option<(Point, f64)>,
     senses: perception::Perception,
+    reserve: reserve::Reserve,
+    portal_since: Option<f64>,
     support_track: Option<(Point, f64)>,
     possession: Option<f64>,
     movement: Movement,
@@ -164,7 +168,7 @@ impl Objective {
         point: Point,
     ) -> Option<Self> {
         let cell = planner.grid.cell(point);
-        if cell == origin || scene.distance(point) > 0.32 || planner.grid.cost(cell) != 1. {
+        if cell == origin || scene.distance(point) > 0.32 || !planner.grid.safe_ground(cell) {
             return None;
         }
         let path = planner.find(origin, Route::Nearest(vec![cell]));
@@ -423,7 +427,7 @@ fn movement_path(
     }
     let opposite = if reason == "Moving and firing" {
         let other = grid.cell([2. * x - p[0], 2. * y - p[1]]);
-        (other != origin && grid.cost(other) == 1.).then_some(other)
+        (other != origin && grid.safe_ground(other)).then_some(other)
     } else {
         None
     };
@@ -490,6 +494,7 @@ impl Strategy {
             self.target = None;
             self.cube = None;
             self.senses.reset();
+            self.reserve = Default::default();
             self.support_track = None;
             self.possession = None;
             return Ok(Decision {
@@ -595,7 +600,22 @@ impl Strategy {
         {
             targets.aim = unit(scene.offset(actor.point));
         }
-        let recovering = team_support(tick) && self.senses.recovering;
+        let conserve = tick.showdown
+            && !holding
+            && tick.settings.read_badges
+            && matches!(tick.entry.style.as_str(), "balanced" | "support");
+        let recovering = if conserve {
+            let (hp, ammo) = if enhanced {
+                (self.senses.health, self.senses.ammo)
+            } else {
+                let player = [pos[0] * ratio, pos[1]];
+                perception::badge(tick.frame, player, "player").unzip()
+            };
+            self.reserve.update(stamp, hp, ammo)
+        } else {
+            self.reserve = Default::default();
+            false
+        };
         if enhanced
             && !holding
             && tick.entry.projectile_speed > 0.
@@ -622,6 +642,14 @@ impl Strategy {
             })
             .and_then(unit)
             .or_else(|| unit([x, y]));
+        }
+        if recovering {
+            let urgent = targets
+                .selected
+                .is_some_and(|o| o.label == "enemy" && reserve::urgent(&scene, tick, o));
+            if !urgent {
+                targets.aim = None;
+            }
         }
         if recovering
             && targets.threats.is_empty()
@@ -700,7 +728,7 @@ impl Strategy {
         if tick.settings.smooth_movement
             && !tick.entry.lob
             && !holding
-            && !recovering
+            && (!recovering || decision.aim.is_some())
             && !targets.ball_near
             && let Some(foe) = targets.selected.or(targets.foe)
             && foe.label == "enemy"
@@ -727,7 +755,7 @@ impl Strategy {
             decision.path = path.iter().map(|&p| grid.center(p)).collect();
             return Ok(decision);
         }
-        let objective = if !holding && !retreat && gas.is_none() {
+        let objective = if !holding && !retreat && !recovering && gas.is_none() {
             let visible = Objective::choose(&scene, planner, origin, tick);
             if !team_support(tick) {
                 visible
@@ -813,6 +841,38 @@ impl Strategy {
         } else {
             movement_path(planner, &scene, objective, dest, decision.aim)
         };
+        if tick.showdown
+            && !recovering
+            && !retreat
+            && !near_gas
+            && gas.is_none()
+            && targets.foe.is_none()
+            && matches!(
+                dest.1,
+                "power_cube" | "Moving toward a box" | "Moving toward an ally"
+            )
+            && self.portal_since.is_none_or(|t| stamp - t > 6.)
+            && let Some(route) = portal::shortcut(&scene, tick.frame, &grid, &path)
+        {
+            let entrance = grid.center(*route.last().unwrap());
+            if route.len() == 1 {
+                self.portal_since = Some(stamp);
+            }
+            dest = Destination(entrance, "Approaching a portal");
+            path = route;
+        }
+        if tick.showdown
+            && !retreat
+            && !near_gas
+            && gas.is_none()
+            && targets.foe.is_none()
+            && self
+                .portal_since
+                .is_some_and(|t| (0.0..0.6).contains(&(stamp - t)))
+        {
+            path = Arc::default();
+            dest = Destination(pos, "Waiting for portal");
+        }
         decision.direction = if tick.settings.smooth_movement && gas.is_none() {
             let field = pickup_grid.as_ref().unwrap_or(&grid);
             steering::direction(field, mask, &scene, &path, (!retreat).then_some(dest.0))

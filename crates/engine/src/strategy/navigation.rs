@@ -36,7 +36,7 @@ pub(super) fn query(
     match op {
         3. => {
             return Ok(json!(
-                inside && grid.cost(cell) >= 1. && grid.cost(cell) < 3. && safe(cell)
+                inside && grid.cost(cell) > 0. && grid.cost(cell) < 3. && safe(cell)
             ));
         }
         4. => {

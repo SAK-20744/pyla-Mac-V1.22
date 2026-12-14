@@ -215,7 +215,7 @@ export function SettingsPanel({
         <Disclosure title="Advanced performance">
           {[
             ["camera_tracking", "Compensate for camera movement", true],
-            ["read_badges", "Read health bars for Support and playstyles", true],
+            ["read_badges", "Read health bars and Showdown ammo", true],
             ["projectile_dodge", "Experimental red projectile tracking and dodging", false],
           ].map(([key, label, fallback]) => (
             <label key={key} className="checkbox-label">

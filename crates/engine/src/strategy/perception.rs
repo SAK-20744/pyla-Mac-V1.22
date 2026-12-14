@@ -10,8 +10,7 @@ pub(super) struct Perception {
     pub shots: Vec<Track>,
     next: u64,
     pub health: Option<f64>,
-    hurt_since: Option<f64>,
-    pub recovering: bool,
+    pub ammo: Option<u8>,
 }
 #[derive(Clone, Copy)]
 pub(super) struct Track {
@@ -125,9 +124,13 @@ fn associate(
     tracks
 }
 
-// A green strip followed by a dark empty segment, bounded by dark edges.
+// A team-colored strip and a dark empty segment, bounded by dark edges.
 // Require agreement on multiple rows to avoid reading a name or a bush.
-pub(super) fn health(f: &Frame, [px, py]: Point) -> Option<f64> {
+pub(super) fn health(f: &Frame, p: Point) -> Option<f64> {
+    badge(f, p, "player").map(|b| b.0)
+}
+
+pub(super) fn badge(f: &Frame, [px, py]: Point, label: &str) -> Option<(f64, Option<u8>)> {
     let h = f.h as f64;
     let x = (px * h) as usize;
     let y = (py * h) as usize;
@@ -135,39 +138,73 @@ pub(super) fn health(f: &Frame, [px, py]: Point) -> Option<f64> {
     if span < 12 || x < span || x.saturating_add(span) >= f.w {
         return None;
     }
+    // Resampling blends the borders with neighboring pixels.
+    let edge = (f.h / 350).max(1);
     let mut prev = None;
     for row in y.saturating_sub((0.22 * h) as usize)..y.saturating_sub((0.06 * h) as usize).min(f.h)
     {
         let line = f.row(row);
-        let green = |i: usize| {
+        let filled = |i: usize| {
             let [b, g, r] = [line[3 * i], line[3 * i + 1], line[3 * i + 2]];
-            g > 145 && b < g / 2 && r < g.saturating_sub(35)
+            match label {
+                "enemy" => r > 160 && g < 105 && b < 130,
+                "teammate" => b > 165 && g > 130 && r < 95,
+                _ => g > 145 && b < g / 2 && r < g.saturating_sub(35),
+            }
         };
-        let dark = |i: usize| line[3 * i..3 * i + 3].iter().all(|&v| v < 96);
+        let dark = |i: usize| line[3 * i..3 * i + 3].iter().all(|&v| v < 115);
         let mut read = None;
         for start in x - span + 1..x - span / 4 {
-            if !green(start) || !dark(start - 1) {
+            if !filled(start) || filled(start - 1) || !(start.saturating_sub(edge)..start).any(dark)
+            {
                 continue;
             }
             let width = 2 * (x - start);
             let end = start + width;
-            if width > span * 3 / 2 || !dark(end) {
+            if width > span * 3 / 2 || !(end..(end + 3 * edge).min(f.w)).any(dark) {
                 continue;
             }
-            let n = (start..end).take_while(|&i| green(i)).count();
-            if n >= 3 && (start + n..end).all(dark) {
-                read = Some(n as f64 / width as f64);
+            let n = (start..end).take_while(|&i| filled(i)).count();
+            if n >= 3 && (start + n + edge..end - edge).all(dark) {
+                read = Some((n as f64 / width as f64, start, width));
                 break;
             }
         }
-        if let (Some(a), Some(b)) = (prev, read)
+        if let (Some(a), Some((b, left, width))) = (prev, read)
             && f64::abs(a - b) < 0.05
         {
-            return read;
+            let ammo = if label == "player" {
+                (width / 10..=width / 4)
+                    .filter_map(|dy| slots(f, row + dy, left, width))
+                    .max()
+            } else {
+                None
+            };
+            return Some((b, ammo));
         }
-        prev = read;
+        prev = read.map(|v| v.0);
     }
     None
+}
+
+// Orange ready slots and dark blue unused slots under the local HP strip.
+// Unrecognized colors, damage flashes and partial occlusions are unknown.
+fn slots(f: &Frame, y: usize, left: usize, width: usize) -> Option<u8> {
+    if y >= f.h {
+        return None;
+    }
+    let line = f.row(y);
+    let mut ready = 0;
+    for i in 0..3 {
+        let k = 3 * (left + width * (2 * i + 1) / 6);
+        let [b, g, r] = [line[k], line[k + 1], line[k + 2]];
+        if r > 180 && (65..185).contains(&g) && b < 85 && ready == i {
+            ready += 1;
+        } else if !(b > 38 && b > g && g >= r && r < 135) {
+            return None;
+        }
+    }
+    Some(ready as u8)
 }
 
 // Experimental compact red highlights only. Tracking rejects stationary HUD,
@@ -250,22 +287,11 @@ impl Perception {
             dt,
             false,
         );
-        self.health = if tick.settings.read_badges {
-            health(f, player)
-        } else {
-            None
-        };
-        match self.health {
-            Some(hp) if hp < 0.40 => {
-                let first = *self.hurt_since.get_or_insert(stamp);
-                self.recovering |= stamp - first >= 0.04;
-            }
-            Some(hp) if hp < 0.8 && self.recovering => (),
-            _ => {
-                self.hurt_since = None;
-                self.recovering = false
-            }
-        }
+        let badge = tick
+            .settings
+            .read_badges
+            .then(|| badge(f, player, "player"));
+        (self.health, self.ammo) = badge.flatten().unzip();
         if tick.settings.projectile_dodge {
             self.shots = associate(
                 &self.shots,
@@ -329,6 +355,31 @@ impl Track {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn read_ammo_with_blended_edges_and_reject_damage_flash() {
+        let mut data = vec![0; 640 * 360 * 3];
+        for y in 120..124 {
+            for x in 300..340 {
+                data[3 * (y * 640 + x) + 1] = 220;
+            }
+        }
+        let read = |first: [u8; 3]| {
+            let mut pixels = data.clone();
+            for y in 126..131 {
+                for x in 300..340 {
+                    let i = 3 * (y * 640 + x);
+                    let color = if x < 313 { first } else { [55, 36, 28] };
+                    pixels[i..i + 3].copy_from_slice(&color);
+                }
+            }
+            let frame = Frame::bgr(640, 360, pixels).unwrap();
+            badge(&frame, [319. / 360., 0.5], "player").unwrap().1
+        };
+        assert_eq!(read([20, 91, 227]), Some(1));
+        assert_eq!(read([57, 35, 28]), Some(0));
+        assert_eq!(read([173, 138, 212]), None);
+    }
+
     #[test]
     fn camera_translation_does_not_become_enemy_velocity() {
         let image = |dx: usize| {

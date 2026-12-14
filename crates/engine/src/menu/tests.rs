@@ -714,3 +714,17 @@ fn trophy_streak_checks_the_lobby_after_a_loss() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn split_play_again_is_not_a_lobby_play_button() -> Result<()> {
+    let (mut m, f, mut input) =
+        from_profile("play_again_on_win=true\n[[queue]]\nbrawler='Bull'\ntrophies=1000")?;
+    m.matches.battle(0., "Bull", "auto");
+    m.reader.words = vec![word("victory", 0.4, 0.1)];
+    m.evaluate(&f, &mut input, 10., 10., false)?;
+    m.reader.words = vec![word("play", 0.65, 0.9), word("again", 0.75, 0.9)];
+    assert!(lobby::home(&m.reader.words).is_none());
+    m.evaluate(&f, &mut input, 12., 12., false)?;
+    assert_eq!(input.taps, [[0.7, 0.9]]);
+    Ok(())
+}

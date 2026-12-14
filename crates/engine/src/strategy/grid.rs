@@ -99,6 +99,9 @@ const TABLE: [Tile; 256] = {
         }
         i += 1;
     }
+    // Portal exits aren't paired in the mask. Prefer a short detour.
+    table[8].cost = 5.;
+    table[10].cost = 0.8;
     table[11].cost = 2.;
     table[12].cost = 8.;
     table[255].cost = 3.;
@@ -256,6 +259,11 @@ impl Reduction {
         let grid = Arc::new(Grid {
             w,
             h: HEIGHT,
+            fastest: if self.costs.iter().any(|&v| v > 0. && v < 1.) {
+                0.8
+            } else {
+                1.
+            },
             costs: self.costs.clone(),
             clearance,
         });
@@ -311,7 +319,12 @@ impl Reduction {
             *cost = if blocked {
                 0.
             } else {
-                self.tiles[i].cost.max(1.)
+                let value = self.tiles[i].cost;
+                if value < 0.98 {
+                    value.max(0.8)
+                } else {
+                    value.max(1.)
+                }
             };
         }
     }
@@ -321,6 +334,7 @@ impl Reduction {
 pub(super) struct Grid {
     pub w: usize,
     pub h: usize,
+    pub fastest: f32,
     pub costs: Vec<f32>,
     pub clearance: Vec<u8>,
 }
@@ -334,6 +348,9 @@ impl Grid {
     }
     pub fn cost(&self, p: Cell) -> f32 {
         self.costs[self.index(p)]
+    }
+    pub fn safe_ground(&self, p: Cell) -> bool {
+        (0.8..=1.0001).contains(&self.cost(p))
     }
     pub fn center(&self, [x, y]: Cell) -> Point {
         [
@@ -396,6 +413,23 @@ mod tests {
         assert!(m.clear([0., 0.], [1., 1.], false));
         assert!(!m.clear([0., 0.], [1., 1.], true));
     }
+    #[test]
+    fn terrain_costs_prefer_speed_and_discourage_unknown_exits() {
+        let mut data = vec![0; 1600];
+        data[1..4].copy_from_slice(&[10, 11, 8]);
+        let mask = Terrain {
+            w: 40,
+            h: 40,
+            data: Arc::new(data),
+        };
+        let grid = Reduction::default().grid(&mask, 1., false);
+        assert!(grid.safe_ground([1, 0]));
+        assert!(grid.cost([1, 0]) < grid.cost([0, 0]));
+        assert_eq!(grid.cost([2, 0]), 2.);
+        assert!(!grid.safe_ground([3, 0]));
+        assert!(grid.cost([3, 0]) > grid.cost([2, 0]));
+    }
+
     #[test]
     fn footprints_and_reuse() {
         let mut mask = Terrain {
