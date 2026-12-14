@@ -231,6 +231,26 @@ impl Style {
             "brawlers_info": {(name): info},
             "player_data": bounds(scene.player),
         });
+        // Pyla uses a 1080-high screen. Objectives use ground keypoints,
+        // unlike the actor rectangles passed to the legacy helpers.
+        for label in ["power_cube", "box", "teammate_indicator", "ball"] {
+            let mut points = Vec::new();
+            if (label == "ball" && tick.ball) || (label != "ball" && tick.showdown) {
+                points.extend(
+                    scene
+                        .objects
+                        .iter()
+                        .filter(|o| o.label == label)
+                        .map(|o| o.point),
+                );
+                points.sort_by(|&a, &b| scene.distance(a).total_cmp(&scene.distance(b)));
+                for [x, y] in &mut points {
+                    *x *= width;
+                    *y *= 1080.;
+                }
+            }
+            context["objective_points"][label] = json!(points);
+        }
         for (key, label) in [
             ("enemy_brawler_data", "enemy"),
             ("teammate_data", "teammate"),
@@ -324,7 +344,11 @@ mod tests {
     fn real_worker_keeps_state_and_answers_gas_requests() -> Result<()> {
         let file = tempfile::tempdir()?;
         let path = file.path().join("style.pyla");
-        let body = "persistent_data['count'] = persistent_data.get('count', 0) + 1\n\
+        let body = "assert options.get('example', True)\n\
+                    assert find_power_cubes() == [(960.0,540.0),(480.0,540.0)]\n\
+                    assert find_ball() is None and find_boxes() == []\n\
+                    assert find_teammate_indicators() == [] and not is_in_bush((960,540))\n\
+                    persistent_data['count'] = persistent_data.get('count', 0) + 1\n\
                     movement = (persistent_data['count'], time_now())\n\
                     if is_there_poison_gas(player_data)['left'] == 0: use_super()";
         fs::write(&path, format!("{{\"name\":\"Demo\"}}\n{body}"))?;
@@ -333,12 +357,28 @@ mod tests {
         let mut settings = Settings::parse("[[queue]]\nbrawler='Colt'")?;
         settings.pyla_styles.insert("Demo".into(), body.into());
         settings.queue[0].style = "pyla:Demo".into();
-        let objects = [Detection {
+        let player = Detection {
             label: "player",
             point: [0.5, 0.5],
             score: 1.,
             bounds: [0.4, 0.35, 0.6, 0.5],
-        }];
+        };
+        let objects = [
+            player,
+            Detection {
+                label: "power_cube",
+                point: [0.25, 0.5],
+                ..player
+            },
+            Detection {
+                label: "power_cube",
+                ..player
+            },
+            Detection {
+                label: "ball",
+                ..player
+            },
+        ];
         let field = Terrain {
             w: 256,
             h: 160,

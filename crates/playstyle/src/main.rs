@@ -15,7 +15,7 @@ static ALLOC: monty_alloc::LimitedAllocator = monty_alloc::LimitedAllocator;
 
 const LIMIT: usize = 4 * 1024 * 1024;
 const MAX_STATE: usize = 64 * 1024;
-const NAMES: [&str; 18] = [
+const NAMES: [&str; 19] = [
     "width",
     "brawler",
     "brawlers_info",
@@ -33,6 +33,7 @@ const NAMES: [&str; 18] = [
     "is_super_ready",
     "is_hypercharge_ready",
     "is_gadget_ready",
+    "objective_points",
     "gas_counts",
 ];
 const ACTIONS: [&str; 6] = [
