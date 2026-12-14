@@ -210,3 +210,96 @@ fn spike_duo_profile_regroups_and_leads_crossing_targets() -> anyhow::Result<()>
     assert!(lead[1] > direct[1] && lead[0] > 0.);
     Ok(())
 }
+
+struct Duo {
+    settings: Settings,
+    strategy: Strategy,
+    frame: Frame,
+    terrain: Terrain,
+}
+
+impl Duo {
+    fn new() -> anyhow::Result<Self> {
+        Ok(Self {
+            settings: Settings::parse(include_str!("../../../profiles/spike-duo-1000.toml"))?,
+            strategy: Strategy::default(),
+            frame: Frame::bgr(640, 360, vec![0; 640 * 360 * 3])?,
+            terrain: Terrain {
+                w: 256,
+                h: 144,
+                data: Arc::new(vec![0; 256 * 144]),
+            },
+        })
+    }
+
+    fn tick(
+        &mut self,
+        now: f64,
+        actors: &[(&'static str, f64)],
+    ) -> anyhow::Result<alyp_engine::strategy::Decision> {
+        let objects = std::iter::once(("player", 0.5))
+            .chain(actors.iter().copied())
+            .map(|(label, x)| Detection {
+                label,
+                point: [x, 0.5],
+                score: 0.95,
+                bounds: [0.; 4],
+            })
+            .collect::<Vec<_>>();
+        let decision = self.strategy.decide(&Tick {
+            frame: &self.frame,
+            objects: &objects,
+            terrain: Some(&self.terrain),
+            entry: &self.settings.queue[0],
+            settings: &self.settings,
+            now,
+            captured_at: now,
+            showdown: true,
+            ball: false,
+        })?;
+        self.strategy.movement(decision.direction, now);
+        Ok(decision)
+    }
+}
+
+#[test]
+fn support_fires_at_clear_target_when_lead_exceeds_reach() -> anyhow::Result<()> {
+    let mut duo = Duo::new()?;
+    duo.tick(1., &[("enemy", 0.72)])?;
+    let shot = duo.tick(1.1, &[("enemy", 0.74)])?;
+    assert_eq!(shot.ability, Some("attack"));
+    assert_eq!(shot.aim, Some([1., 0.]));
+    assert_ne!(shot.reason, "Closing distance");
+    for row in Arc::make_mut(&mut duo.terrain.data).chunks_mut(256) {
+        row[155] = 1;
+    }
+    assert!(duo.tick(1.2, &[("enemy", 0.74)])?.aim.is_none());
+    Ok(())
+}
+
+#[test]
+fn support_does_not_chase_a_distant_enemy() -> anyhow::Result<()> {
+    let mut duo = Duo::new()?;
+    let decision = duo.tick(1., &[("enemy", 0.86), ("teammate", 0.44)])?;
+    assert_ne!(decision.reason, "Closing distance");
+    assert!(decision.aim.is_none());
+    Ok(())
+}
+
+#[test]
+fn support_finishes_a_cube_pickup_through_a_brief_dropout() -> anyhow::Result<()> {
+    let mut duo = Duo::new()?;
+    let mate = ("teammate", 0.25);
+    let cube = ("power_cube", 0.60);
+    assert_eq!(duo.tick(1., &[mate, cube])?.reason, "power_cube");
+    let gap = duo.tick(1.1, &[mate])?;
+    assert!(gap.direction.unwrap()[0] > 0.);
+    assert_eq!(duo.tick(1.4, &[mate])?.reason, "Moving toward an ally");
+    duo.tick(2., &[mate, cube])?;
+    assert_eq!(
+        duo.tick(2.1, &[mate, ("enemy", 0.58)])?.reason,
+        "Backing away"
+    );
+    assert_eq!(duo.tick(2.15, &[mate])?.reason, "Moving toward an ally");
+    Ok(())
+}

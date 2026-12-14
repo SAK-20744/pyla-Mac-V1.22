@@ -57,6 +57,7 @@ pub struct Tick<'a> {
 #[derive(Default)]
 pub struct Strategy {
     target: Option<(Detection, f64)>,
+    cube: Option<(Point, f64)>,
     possession: Option<f64>,
     movement: Movement,
     reduction: Reduction,
@@ -98,7 +99,37 @@ struct Objective {
     alongside: bool,
 }
 
+fn team_support(tick: &Tick) -> bool {
+    tick.showdown
+        && tick.entry.style == "support"
+        && matches!(
+            tick.settings.game_mode.as_str(),
+            crate::settings::DUO | crate::settings::TRIO
+        )
+}
+
 impl Objective {
+    // Only bridge brief detector gaps. Never renew a remembered point without
+    // a real detection, or carry it through a new threat or a changed route.
+    fn resume_cube(
+        scene: &Scene,
+        planner: &mut Planner,
+        origin: Cell,
+        point: Point,
+    ) -> Option<Self> {
+        let cell = planner.grid.cell(point);
+        if cell == origin || scene.distance(point) > 0.32 || planner.grid.cost(cell) != 1. {
+            return None;
+        }
+        let path = planner.find(origin, Route::Nearest(vec![cell]));
+        (path.last() == Some(&cell)).then_some(Self {
+            target: Some("power_cube"),
+            point: Some(point),
+            path,
+            alongside: false,
+        })
+    }
+
     fn choose(scene: &Scene, planner: &mut Planner, origin: Cell) -> Option<Self> {
         let contact = scene.contact();
         let mut points = std::collections::BTreeMap::new();
@@ -189,7 +220,7 @@ fn choose_destination(
             .selected
             .filter(|o| aim.is_some() && o.label != "box");
         if let (Some(foe), Some([ax, ay])) = (opponent, aim)
-            && scene.distance(foe.point) < tick.entry.reach * 0.9
+            && (team_support(tick) || scene.distance(foe.point) < tick.entry.reach * 0.9)
         {
             let shift = if (tick.now / 1.4) as u64 % 2 == 1 {
                 0.16
@@ -200,6 +231,9 @@ fn choose_destination(
                 [x - ay * shift / ratio, y + ax * shift],
                 "Moving and firing",
             ));
+        }
+        if team_support(tick) && targets.foe.is_some() {
+            return Some(Destination([x, y], "Guarding position"));
         }
         opponent
             .or(targets.foe)
@@ -390,6 +424,7 @@ impl Strategy {
         let (Some(actor), Some(mask)) = (player(tick.objects), tick.terrain) else {
             self.movement(None, tick.now);
             self.target = None;
+            self.cube = None;
             self.possession = None;
             return Ok(Decision {
                 reason: "Player not detected".into(),
@@ -464,7 +499,16 @@ impl Strategy {
                 && (0.01..=0.25).contains(&dt))
             .then_some((previous.point, dt))
         });
-        let targets = scene.select(tick.entry, holding, tracking);
+        let mut targets = scene.select(tick.entry, holding, tracking);
+        // select only retains an in-range, unobstructed candidate here. If
+        // every predicted intercept failed, aim directly instead of rushing.
+        if team_support(tick)
+            && targets.aim.is_none()
+            && let Some(actor) = targets.selected
+        {
+            targets.aim = unit(scene.offset(actor.point));
+        }
+        let previous_cube = self.cube.take();
         self.target = targets.selected.map(|o| (*o, stamp));
         let origin = grid.cell(pos);
         let retreat = !targets.threats.is_empty();
@@ -511,7 +555,26 @@ impl Strategy {
             return Ok(decision);
         }
         let objective = if !holding && !retreat && gas.is_none() {
-            Objective::choose(&scene, planner, origin)
+            let visible = Objective::choose(&scene, planner, origin);
+            if !team_support(tick) {
+                visible
+            } else if let Some(goal) = visible {
+                if goal.target == Some("power_cube")
+                    && let Some(point) = goal.point
+                {
+                    self.cube = Some((point, stamp));
+                }
+                Some(goal)
+            } else if let Some((point, seen)) = previous_cube
+                && (0.0..=0.25).contains(&(stamp - seen))
+                && !objects.iter().any(|o| o.label == "power_cube")
+                && let Some(goal) = Objective::resume_cube(&scene, planner, origin, point)
+            {
+                self.cube = previous_cube;
+                Some(goal)
+            } else {
+                None
+            }
         } else {
             None
         };
@@ -530,7 +593,7 @@ impl Strategy {
         if decision.aim.is_none() {
             decision.target_label = None;
         }
-        if self.movement.stalled(&grid, pos, now, retreat) {
+        if dest.1 != "Guarding position" && self.movement.stalled(&grid, pos, now, retreat) {
             let x = if (now / 3.) as u64 % 2 == 1 {
                 0.85
             } else {
