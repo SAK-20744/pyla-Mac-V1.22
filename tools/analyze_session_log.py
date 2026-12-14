@@ -22,8 +22,11 @@ def analyze(source):
     seconds = collections.Counter(t for t, _ in events)
     return {
         "events": len(events),
+        "completed_matches": sum(v for k, v in counts.items() if re.fullmatch(r"[\w-]+-rank-\d+", k)),
+        "trophy_read_errors": sum(v for k, v in counts.items() if k.startswith("Cannot read trophies")),
+        "recognition_statuses": {k: counts[k] for k in ("Locating player", "Reading menu", "Waiting to respawn", "Match in progress", "Waiting for match to start", "Finding a match", "Reading trophies", "Reading post-match trophies")},
         "status_counts": dict(counts),
-        "rank_results": {k: v for k, v in counts.items() if re.fullmatch(r"[\\w-]+-rank-\\d+", k)},
+        "rank_results": {k: v for k, v in counts.items() if re.fullmatch(r"[\w-]+-rank-\d+", k)},
         "transitions": [{"from": a, "to": b, "count": n}
                         for (a, b), n in transitions.most_common()],
         "busy_seconds": {t: n for t, n in seconds.items() if n >= 4},
