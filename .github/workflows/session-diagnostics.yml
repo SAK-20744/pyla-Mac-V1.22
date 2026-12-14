@@ -3,10 +3,12 @@ on:
   push:
     paths:
       - 'tools/*session_log.py'
+      - 'tools/motion_simulation.py'
       - '.github/workflows/session-diagnostics.yml'
   pull_request:
     paths:
       - 'tools/*session_log.py'
+      - 'tools/motion_simulation.py'
       - '.github/workflows/session-diagnostics.yml'
   workflow_dispatch:
 jobs:
@@ -18,3 +20,5 @@ jobs:
         with:
           python-version: '3.12'
       - run: python -m unittest discover -s tools -p 'test_analyze_session_log.py' -v
+
+      - run: python tools/motion_simulation.py -v
