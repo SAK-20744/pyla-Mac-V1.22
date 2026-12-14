@@ -95,6 +95,11 @@ enum Command {
     },
     #[command(about = "Analyze an image, video or recording")]
     Replay {
+        #[arg(
+            long,
+            help = "Emit one aggregate JSON report instead of per-frame JSONL"
+        )]
+        summary: bool,
         source: PathBuf,
         #[arg(long)]
         output: Option<PathBuf>,
@@ -304,13 +309,18 @@ pub fn run() -> Result<()> {
             )?;
             println!("{}", serde_json::to_string_pretty(&report)?);
         }
-        Command::Replay { source, output } => {
-            replay::run(
+        Command::Replay {
+            source,
+            output,
+            summary,
+        } => {
+            replay::analyze(
                 &paths,
                 &source,
                 output.as_deref(),
                 config.as_deref(),
                 std::io::stdout().lock(),
+                summary,
             )?;
         }
         Command::Calibrate {

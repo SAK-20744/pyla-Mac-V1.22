@@ -16,10 +16,13 @@ function Report({ result }) {
     ["Game window", visible ? "In focus" : "In background"],
     ["First frame", first + " ms"],
     ["Capture rate", fps == null ? "Unavailable" : fps + " FPS"],
+    ["Longest capture gap", result.longest_gap_ms == null ? "Unavailable" : result.longest_gap_ms + " ms"],
+    ["Frame budget", (1000 / target).toFixed(1) + " ms at " + target + " FPS"],
     ["Inference", provider.replace("ExecutionProvider", "")],
     ["Model warmup", load + " ms"],
     ["Median inference", median + " ms"],
     ["95th percentile", p95 + " ms"],
+    ["Over budget", result.over_budget == null ? "Unavailable" : result.over_budget + " of " + samples],
   ];
   const limit = 1000 / target;
   let note;
