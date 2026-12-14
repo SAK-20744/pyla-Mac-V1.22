@@ -1,4 +1,4 @@
-use super::{Scene, Tick};
+use super::{Planner, Scene, Tick, navigation};
 use crate::{
     child::{Lines, companion},
     files, hud,
@@ -176,8 +176,16 @@ fn local_speed(path: &Path, brawler: &str) -> Result<Option<u64>> {
     Ok(Some(speed))
 }
 
+#[derive(serde::Deserialize)]
+pub(super) struct Output {
+    pub movement: Point,
+    pub actions: Vec<String>,
+    #[serde(default)]
+    pub aims: Vec<Option<Point>>,
+}
 pub(super) struct Style {
     speed: Option<u64>,
+    uses_tiles: bool,
     worker: Lines,
     name: String,
     brawler: String,
@@ -199,6 +207,14 @@ impl Style {
         let worker = start(source)?;
         Ok(Self {
             speed,
+            uses_tiles: [
+                "tiles_between(",
+                "move_towards(",
+                "world_point(",
+                "escape_poison_gas(",
+            ]
+            .iter()
+            .any(|key| source.contains(key)),
             worker,
             name: name.into(),
             brawler: tick.entry.brawler.clone(),
@@ -211,11 +227,23 @@ impl Style {
             && tick.entry.style.strip_prefix("pyla:") == Some(self.name.as_str())
             && tick.settings.pyla_styles.get(&self.name) == Some(&self.source)
     }
-    pub fn run(&mut self, tick: &Tick, scene: &Scene) -> Result<(Point, Vec<String>)> {
-        self.invoke(tick, scene)
+    pub fn run(
+        &mut self,
+        tick: &Tick,
+        scene: &Scene,
+        planner: &mut Planner,
+        senses: &super::perception::Perception,
+    ) -> Result<Output> {
+        self.invoke(tick, scene, planner, senses)
             .map_err(|e| anyhow::anyhow!("Playstyle {}: {e}", self.name))
     }
-    fn invoke(&mut self, tick: &Tick, scene: &Scene) -> Result<(Point, Vec<String>)> {
+    fn invoke(
+        &mut self,
+        tick: &Tick,
+        scene: &Scene,
+        planner: &mut Planner,
+        senses: &super::perception::Perception,
+    ) -> Result<Output> {
         let entry = tick.entry;
         let width = 1080. * scene.ratio;
         let bounds = |d: &Detection| {
@@ -249,10 +277,23 @@ impl Style {
             "attack_range":entry.reach*1080.,"super_range":entry.super_reach*1080.,"hold_attack":entry.hold_seconds,
             "ignore_walls_for_attacks":entry.lob,"ignore_walls_for_supers":entry.super_lob,"super_type":kind
         });
-        if let Some(speed) = self.speed {
-            info["speed"] = json!(speed);
-        }
+        info["speed"] = json!(self.speed.unwrap_or(720));
+        info["projectile_speed"] = json!(entry.projectile_speed * 6000.);
+        let shots: Vec<_> = senses.shots.iter().filter(|s|s.confirmed()).map(|s|json!({
+            "id":s.id,"point":s.pos.map(|v|v*1080.),"velocity":s.velocity.map(|v|v*20.),"radius":0.22,
+            "team":"enemy","origin":"unknown","conf":0.5,"team_confidence":0.5,"flying":false
+        })).collect();
+        let enemies: Vec<_> = senses.enemies.iter().map(|s|json!({"id":s.id,"point":s.pos.map(|v|v*1080.),"motion":s.velocity.map(|v|v*36.)})).collect();
+        let options = tick.settings.pyla_options.get(&self.name);
+        let tiles = options
+            .and_then(|o| o.get("tile_units"))
+            .and_then(Value::as_bool)
+            .unwrap_or(self.uses_tiles);
         let mut context = json!({
+            "style_options": options,
+            "tile_units": tiles,
+            "ground": [scene.player.point[0]*width,scene.player.point[1]*1080.,senses.camera[0]*1080.,senses.camera[1]*1080.,tick.showdown],
+            "observations":{"mode":if tick.settings.game_mode=="auto" && tick.showdown{"showdown"}else{&tick.settings.game_mode},"shots":shots,"enemies":enemies,"health":senses.health,"delay":tick.settings.aim_delay_ms as f64/1000.,"range":entry.reach*1080.},
             "frame_received_at": tick.captured_at,
             "now": tick.now,
             "width": width,
@@ -324,7 +365,11 @@ impl Style {
         let mut cache: Vec<([f64; 2], Value)> = Vec::new();
         loop {
             let reply = response(&mut self.worker, deadline)?;
-            if let Some(gas) = reply.get("gas") {
+            if let Some(args) = reply.get("nav") {
+                let result =
+                    navigation::query(planner, scene, tick, serde_json::from_value(args.clone())?)?;
+                self.worker.send(&result)?;
+            } else if let Some(gas) = reply.get("gas") {
                 let params: [f64; 2] = serde_json::from_value(gas.clone())?;
                 if let Some((_, counts)) = cache.iter().find(|(k, _)| *k == params) {
                     self.worker.send(counts)?;
@@ -336,10 +381,7 @@ impl Style {
                     }
                 }
             } else {
-                return Ok((
-                    serde_json::from_value(reply["movement"].clone())?,
-                    serde_json::from_value(reply["actions"].clone())?,
-                ));
+                return Ok(serde_json::from_value(reply)?);
             }
         }
     }
@@ -387,7 +429,12 @@ mod tests {
     fn real_worker_keeps_state_and_answers_gas_requests() -> Result<()> {
         let file = tempfile::tempdir()?;
         let path = file.path().join("style.pyla");
-        let body = "assert options.get('example', True)\n\
+        let body = "assert options.get('example') == 7\n\
+                    assert is_safe_landing((1200,540)) and not is_safe_landing((-10,540))\n\
+                    assert escape_poison_gas() is None\n\
+                    assert move_towards((1200,540))[0] > 0\n\
+                    assert find_path((1200,540))[-1] == (1200,540)\n\
+                    assert screen_point(world_point((1080,540))) == (1080,540)\n\
                     assert find_power_cubes() == [(960.0,540.0),(480.0,540.0)]\n\
                     assert find_ball() is None and find_boxes() == []\n\
                     assert find_teammate_indicators() == [] and not is_in_bush((960,540))\n\
@@ -399,6 +446,11 @@ mod tests {
         assert_eq!(imported["code"], body);
         let mut settings = Settings::parse("[[queue]]\nbrawler='Colt'")?;
         settings.pyla_styles.insert("Demo".into(), body.into());
+        settings
+            .pyla_options
+            .entry("Demo".into())
+            .or_default()
+            .insert("example".into(), json!(7));
         settings.queue[0].style = "pyla:Demo".into();
         let player = Detection {
             label: "player",

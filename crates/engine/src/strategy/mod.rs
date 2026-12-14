@@ -1,6 +1,8 @@
 mod gas;
 mod grid;
 mod motion;
+mod navigation;
+mod perception;
 mod route;
 mod script;
 mod steering;
@@ -30,6 +32,8 @@ pub struct Decision {
     pub path: Vec<Point>,
     pub target_label: Option<&'static str>,
     pub holding_ball: bool,
+    #[serde(skip)]
+    pub script_aims: Vec<Option<Point>>,
     pub script_actions: Option<Vec<String>>,
 }
 
@@ -60,6 +64,7 @@ pub struct Tick<'a> {
 pub struct Strategy {
     target: Option<(Detection, f64)>,
     cube: Option<(Point, f64)>,
+    senses: perception::Perception,
     support_track: Option<(Point, f64)>,
     possession: Option<f64>,
     movement: Movement,
@@ -428,6 +433,7 @@ impl Strategy {
             self.movement(None, tick.now);
             self.target = None;
             self.cube = None;
+            self.senses.reset();
             self.support_track = None;
             self.possession = None;
             return Ok(Decision {
@@ -495,6 +501,15 @@ impl Strategy {
             .planner
             .get_or_insert_with(|| Planner::new(grid.clone()));
         planner.update(grid.clone());
+        let enhanced = team_support(tick)
+            || tick.entry.style.starts_with("pyla:")
+            || tick.settings.projectile_dodge
+            || tick.settings.aim_delay_ms > 0;
+        if enhanced && !holding {
+            self.senses.update(tick, &scene);
+        } else {
+            self.senses = Default::default();
+        }
         let tracking = self.target.and_then(|(previous, at)| {
             let dt = stamp - at;
             (!holding
@@ -511,6 +526,42 @@ impl Strategy {
             && let Some(actor) = targets.selected
         {
             targets.aim = unit(scene.offset(actor.point));
+        }
+        let recovering = team_support(tick) && self.senses.recovering;
+        if enhanced
+            && !holding
+            && tick.entry.projectile_speed > 0.
+            && let Some(actor) = targets.selected.filter(|o| o.label == "enemy")
+            && let Some(track) = self
+                .senses
+                .enemies
+                .iter()
+                .find(|t| t.pos == [actor.point[0] * ratio, actor.point[1]] && t.hits >= 2)
+        {
+            let age = (now - stamp).clamp(0., 0.15) + tick.settings.aim_delay_ms as f64 / 1000.;
+            let [x, y] = scene.offset(actor.point);
+            let [vx, vy] = track.velocity;
+            targets.aim = targets::intercept(
+                [x + vx * age, y + vy * age],
+                track.velocity,
+                tick.entry.projectile_speed,
+                tick.entry.reach,
+            )
+            .filter(|[a, b]| {
+                let p = [pos[0] + a / ratio, pos[1] + b];
+                p.iter().all(|v| (0.0..=1.0).contains(v))
+                    && (tick.entry.lob || mask.clear(pos, p, false))
+            })
+            .and_then(unit)
+            .or_else(|| unit([x, y]));
+        }
+        if recovering
+            && targets.threats.is_empty()
+            && let Some(foe) = targets
+                .foe
+                .filter(|o| o.label == "enemy" && scene.distance(o.point) < tick.entry.reach * 1.15)
+        {
+            targets.threats.push(foe.point);
         }
         let previous_track = self.support_track.take();
         if team_support(tick)
@@ -548,11 +599,24 @@ impl Strategy {
             if self.script.is_none() {
                 self.script = Some(script::Style::new(tick, name)?);
             }
-            let (movement, actions) = self.script.as_mut().unwrap().run(tick, &scene)?;
-            decision.script_actions = Some(actions);
+            let output = self
+                .script
+                .as_mut()
+                .unwrap()
+                .run(tick, &scene, planner, &self.senses)?;
+            decision.script_aims = output.aims;
+            if let Some(i) = output
+                .actions
+                .iter()
+                .position(|a| matches!(a.as_str(), "attack" | "hold"))
+                && let Some(Some(aim)) = decision.script_aims.get(i)
+            {
+                decision.aim = Some(*aim);
+            }
+            decision.script_actions = Some(output.actions);
             if gas.is_none() && !near_gas {
                 decision.reason = name.into();
-                decision.direction = unit(movement);
+                decision.direction = unit(output.movement);
                 decision.ability = decision
                     .script_actions
                     .as_ref()
@@ -604,6 +668,12 @@ impl Strategy {
             holding,
             objective.as_ref(),
         );
+        if recovering && !retreat {
+            dest = Destination(pos, "Recovering health");
+            decision.direction = None;
+            decision.aim = None;
+            decision.ability = None;
+        }
         if targets.ball_near {
             decision.aim = None;
             decision.ability = None;
@@ -611,7 +681,10 @@ impl Strategy {
         if decision.aim.is_none() {
             decision.target_label = None;
         }
-        if dest.1 != "Guarding position" && self.movement.stalled(&grid, pos, now, retreat) {
+        if !recovering
+            && dest.1 != "Guarding position"
+            && self.movement.stalled(&grid, pos, now, retreat)
+        {
             let x = if (now / 3.) as u64 % 2 == 1 {
                 0.85
             } else {
@@ -640,6 +713,16 @@ impl Strategy {
         } else {
             step(&path).and_then(unit)
         };
+        if !holding
+            && gas.is_none()
+            && !near_gas
+            && tick.settings.projectile_dodge
+            && let Some(dir) = self.senses.dodge(&scene, &grid, decision.direction)
+        {
+            decision.direction = Some(dir);
+            dest.1 = "Dodging incoming shot";
+            path = Arc::default();
+        }
         if check_color {
             gas = cloud(&scene, tick.frame, gas, decision.direction);
         }

@@ -208,7 +208,14 @@ pub struct Settings {
     pub resume_queue: bool,
     pub player_tag: String,
     pub game_mode: String,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub pyla_options: BTreeMap<String, BTreeMap<String, serde_json::Value>>,
     pub pyla_styles: BTreeMap<String, String>,
+    pub projectile_dodge: bool,
+    pub read_badges: bool,
+    pub camera_tracking: bool,
+    pub aim_delay_ms: u32,
+    pub minimum_attack_delay: f64,
     pub smooth_movement: bool,
     pub custom_priorities: [String; 5],
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -252,7 +259,13 @@ impl Default for Settings {
             resume_queue: false,
             player_tag: String::new(),
             game_mode: "auto".into(),
+            pyla_options: BTreeMap::new(),
             pyla_styles: BTreeMap::new(),
+            projectile_dodge: false,
+            read_badges: true,
+            camera_tracking: true,
+            aim_delay_ms: 0,
+            minimum_attack_delay: 0.28,
             smooth_movement: true,
             custom_priorities: PRIORITIES.map(String::from),
             default_playstyle: None,
@@ -322,10 +335,31 @@ impl Settings {
 
     fn normalize(&mut self) -> Result<()> {
         ensure!(
+            self.aim_delay_ms <= 250
+                && self.minimum_attack_delay.is_finite()
+                && (0.0..=10.).contains(&self.minimum_attack_delay),
+            "Invalid combat timing"
+        );
+        ensure!(
             PRIORITIES
                 .iter()
                 .all(|p| self.custom_priorities.iter().any(|a| a == p)),
             "Custom playstyle priorities must contain each action once"
+        );
+        ensure!(
+            self.pyla_options.len() <= 32
+                && self.pyla_options.iter().all(|(name, opts)| {
+                    name.len() <= 320
+                        && opts.len() <= 64
+                        && opts.iter().all(|(key, v)| {
+                            !key.is_empty()
+                                && key.len() <= 80
+                                && (v.is_boolean()
+                                    || v.is_number()
+                                    || v.as_str().is_some_and(|s| s.len() <= 256))
+                        })
+                }),
+            "Invalid playstyle options"
         );
         ensure!(
             self.pyla_styles.len() <= 32

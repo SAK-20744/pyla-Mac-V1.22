@@ -367,3 +367,63 @@ fn support_anticipates_closing_distance_without_losing_fire() -> anyhow::Result<
     assert_ne!(duo.tick(1.3, &[("enemy", 0.7025)])?.reason, "Backing away");
     Ok(())
 }
+
+#[test]
+fn health_retreat_needs_two_reads_and_releases_on_recovery() -> anyhow::Result<()> {
+    let mut duo = Duo::new()?;
+    let bar = |fill: usize| {
+        let mut pixels = vec![0; 640 * 360 * 3];
+        for y in 120..124 {
+            for x in 300..300 + fill {
+                pixels[3 * (y * 640 + x) + 1] = 200;
+            }
+        }
+        Frame::bgr(640, 360, pixels)
+    };
+    duo.frame = bar(10)?;
+    assert_ne!(duo.tick(1., &[])?.reason, "Recovering health");
+    assert_eq!(duo.tick(1.05, &[])?.reason, "Recovering health");
+    assert_eq!(duo.tick(1.1, &[("enemy", 0.72)])?.reason, "Backing away");
+    duo.frame = bar(36)?;
+    assert_ne!(duo.tick(1.15, &[])?.reason, "Recovering health");
+    Ok(())
+}
+
+#[test]
+fn incoming_highlights_must_move_consistently_before_dodging() -> anyhow::Result<()> {
+    let mut duo = Duo::new()?;
+    duo.settings.projectile_dodge = true;
+    for (i, x) in [440, 440, 440, 420, 400, 380].into_iter().enumerate() {
+        let mut pixels = vec![0; 640 * 360 * 3];
+        for y in 179..183 {
+            for col in x..x + 5 {
+                pixels[3 * (640 * y + col) + 2] = 250;
+            }
+        }
+        duo.frame = Frame::bgr(640, 360, pixels)?;
+        let d = duo.tick(1. + i as f64 * 0.05, &[])?;
+        if i < 5 {
+            assert_ne!(d.reason, "Dodging incoming shot");
+        } else {
+            assert_eq!(d.reason, "Dodging incoming shot");
+            assert!(d.direction.unwrap()[1].abs() > 0.99);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn delay_changes_lead_but_not_untracked_aim() -> anyhow::Result<()> {
+    let test = |delay: u32| -> anyhow::Result<_> {
+        let mut duo = Duo::new()?;
+        duo.settings.aim_delay_ms = delay;
+        let a = duo.tick_at(1., &[("enemy", 0.70)], 0.50)?.aim.unwrap();
+        let b = duo.tick_at(1.1, &[("enemy", 0.70)], 0.51)?.aim.unwrap();
+        Ok((a, b))
+    };
+    let (a, b) = test(0)?;
+    let (c, d) = test(90)?;
+    assert_eq!(a, c);
+    assert!(d[1] > b[1]);
+    Ok(())
+}

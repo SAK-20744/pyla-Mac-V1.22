@@ -2,7 +2,7 @@ use super::{Cell, Grid, Point, Scene, Terrain, gas, step, unit};
 
 // Walk the segment from the actual sub-cell position. A diagonal crossing
 // touches both side cells, so a shortcut can't squeeze between two walls.
-fn open(grid: &Grid, from: Point, to: Point) -> bool {
+pub(super) fn open(grid: &Grid, from: Point, to: Point) -> bool {
     let safe = |p| (0.9999..=1.0001).contains(&grid.cost(p)) && grid.gas_distance(p) > gas::MARGIN;
     let mut p = grid.cell(from);
     let goal = grid.cell(to);

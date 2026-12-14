@@ -173,7 +173,13 @@ impl Combat {
                 self.suspend(touch)
             };
         }
-        if now - self.last_action <= 0.28 {
+        if now - self.last_action
+            <= if decision.ability == Some("attack") {
+                tick.settings.minimum_attack_delay
+            } else {
+                0.28
+            }
+        {
             return Ok(self.idle());
         }
         let mut ability = decision.ability;
@@ -257,7 +263,8 @@ impl Combat {
     ) -> Result<&'static str> {
         let now = tick.now;
         let mut result = self.idle();
-        for action in actions {
+        for (index, action) in actions.iter().enumerate() {
+            let explicit = decision.script_aims.get(index).copied().flatten();
             if !fresh() {
                 return self.suspend(touch);
             }
@@ -274,7 +281,10 @@ impl Combat {
                         touch.supports_hold(),
                         "This playstyle needs multitouch for charged attacks."
                     );
-                    let aim = decision.aim.or(decision.direction).unwrap_or([0., -1.]);
+                    let aim = explicit
+                        .or(decision.aim)
+                        .or(decision.direction)
+                        .unwrap_or([0., -1.]);
                     if touch.hold(self.points["attack"], aim)? {
                         self.held = Some((self.held.map_or(now, |(t, _)| t), now));
                         result = "Charging attack";
@@ -296,14 +306,20 @@ impl Combat {
                     if self.cooldowns.get(key).is_some_and(|&until| now < until) {
                         continue;
                     }
-                    let aim = match key {
+                    let aim = explicit.or_else(|| match key {
                         "super" => super_aim(tick),
                         "attack" => decision.aim,
                         _ => None,
-                    };
+                    });
                     touch.tap(self.points[key], aim)?;
-                    self.cooldowns
-                        .insert(key, now + if key == "attack" { 0.28 } else { 0.8 });
+                    self.cooldowns.insert(
+                        key,
+                        now + if key == "attack" {
+                            tick.settings.minimum_attack_delay
+                        } else {
+                            0.8
+                        },
+                    );
                     result = key;
                 }
             }

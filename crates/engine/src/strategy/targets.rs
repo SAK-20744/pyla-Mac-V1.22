@@ -11,7 +11,7 @@ pub fn player(objects: &[Detection]) -> Option<&Detection> {
         .min_by(|a, b| b.score.total_cmp(&a.score))
 }
 
-fn intercept(offset: Point, velocity: Point, speed: f64, reach: f64) -> Option<Point> {
+pub(super) fn intercept(offset: Point, velocity: Point, speed: f64, reach: f64) -> Option<Point> {
     let [x, y] = offset;
     let distance = norm(offset);
     if distance == 0. || speed <= 0. {

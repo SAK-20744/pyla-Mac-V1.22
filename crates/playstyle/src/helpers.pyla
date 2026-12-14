@@ -11,8 +11,16 @@ width_ratio = width / 1920
 seconds_to_hold_attack_after_reaching_max = 0
 movement = (0, 0)
 actions = []
+action_aims = []
+observed = observations or {}
+gamemode = observed.get("mode","auto")
+tracks = observed.get("enemies", [])
+enemy_track_ids = [t["id"] for t in tracks]
+enemy_badges = [None for t in tracks]
+enemy_brawlers = [None for t in tracks]
+player_badge = {"hp": observed["health"], "age": 0} if observed.get("health") is not None else None
 # Let scripts use their own defaults when no option overrides are available.
-options = {}
+options = style_options or {}
 enemy_data = enemy_brawler_data + enemy_spawnable_data
 
 
@@ -21,18 +29,26 @@ def globals():
     return {"walls_list": walls}
 
 
-def attack(touch_up=True, touch_down=True):
+def record_aim(x, y, relative):
+    if x is not None and y is not None:
+        action_aims.append((len(actions), x if relative else x-ground[0], y if relative else y-ground[1]))
+
+
+def attack(touch_up=True, touch_down=True, x=None, y=None, relative=False):
     if touch_down or touch_up:
+        record_aim(x,y,relative)
         actions.append(
             "attack" if touch_down and touch_up else "hold" if touch_down else "release"
         )
 
 
-def use_super():
+def use_super(x=None,y=None,relative=False):
+    record_aim(x,y,relative)
     actions.append("super")
 
 
-def use_gadget():
+def use_gadget(x=None,y=None,relative=False):
+    record_aim(x,y,relative)
     actions.append("gadget")
 
 
@@ -60,7 +76,8 @@ def get_distance(a, b):
 
 def get_brawler_range(name):
     info = brawlers_info[name]
-    return info["safe_range"], info["attack_range"], info["super_range"]
+    scale = TILE_SIZE if tile_units else 1
+    return info["safe_range"] / scale, info["attack_range"] / scale, info["super_range"] / scale
 
 
 def must_brawler_hold_attack(name, infos=None):
@@ -130,7 +147,7 @@ def find_closest_enemy(enemies, player_coords, walls_list, skill_type="attack"):
         pos = get_entity_pos(box)
         candidate = (
             not is_enemy_hittable(player_coords, pos, walls_list, skill_type),
-            get_distance(player_coords, pos),
+            get_distance(player_coords, pos) / (TILE_SIZE if tile_units else 1),
             pos,
         )
         if best is None or candidate < best:
@@ -145,7 +162,7 @@ def find_closest_teammate(teammates, player_coords, walls_list):
         (get_distance(player_coords, get_entity_pos(box)), get_entity_pos(box))
         for box in teammates
     )
-    return pos, distance
+    return pos, distance / (TILE_SIZE if tile_units else 1)
 
 
 find_closest_enemy_spawnable = find_closest_enemy
@@ -191,3 +208,229 @@ def is_in_bush(point):
     x, y = point
     return any(left <= x < right and top <= y < bottom
                for left, top, right, bottom in bushes)
+
+
+def tiles_between(a, b):
+    return get_distance(a, b) / TILE_SIZE
+
+
+def point_at_tiles(point, dx_tiles, dy_tiles):
+    return point[0] + dx_tiles * TILE_SIZE, point[1] + dy_tiles * TILE_SIZE
+
+
+def screen_to_joystick(origin, point):
+    return normalize_move(point[0] - origin[0], point[1] - origin[1])
+
+
+def world_point(point):
+    return (point[0] - ground[2]) / TILE_SIZE, (point[1] - ground[3]) / TILE_SIZE
+
+
+def screen_point(world):
+    return point_at_tiles((ground[2], ground[3]), world[0], world[1])
+
+
+def _nav(mode, point, start, margin):
+    return navigation(mode, point[0], point[1], start[0], start[1], -1 if margin is None else margin)
+
+
+def move_towards(goal, *, gas_margin_tiles=None):
+    result = _nav(0, goal, ground, gas_margin_tiles)
+    return tuple(result) if result else None
+
+
+def find_path(goal, start=None, *, gas_margin_tiles=None):
+    result = _nav(1, goal, start or ground, gas_margin_tiles)
+    return [tuple(p) for p in result] if result else None
+
+
+def escape_poison_gas(*, gas_margin_tiles=None):
+    result = _nav(2, ground, ground, gas_margin_tiles)
+    return tuple(result) if result else None
+
+
+def is_safe_landing(point, *, gas_margin_tiles=None):
+    return _nav(3, point, ground, gas_margin_tiles)
+
+
+def poison_gas_info(point=None, search_tiles=12):
+    return _nav(4, point or ground, (search_tiles, 0), None)
+
+
+def map_position():
+    return {"col": None, "row": None, "side": None, "map_size": (60,60) if ground[4] else (21,33)}
+
+
+def map_center_point():
+    sides = poison_gas_info()["distances"]
+    dx = int(sides["left"] is not None) - int(sides["right"] is not None)
+    dy = int(sides["up"] is not None) - int(sides["down"] is not None)
+    if dx or dy:
+        return point_at_tiles(ground, 8 * dx, 8 * dy)
+    return None
+
+
+def nearest_bush(point):
+    best = None
+    for l,t,r,b in bushes:
+        p = (max(l, min(point[0], r-0.01)), max(t, min(point[1], b-0.01)))
+        d = tiles_between(point,p)
+        if best is None or d < best[1]:
+            best = (p,d)
+    return best or (None,None)
+
+
+def find_bushes(min_tiles=1.0):
+    patches = []
+    for l,t,r,b in bushes:
+        size = (r-l)*(b-t)/(TILE_SIZE*TILE_SIZE)
+        if size >= min_tiles:
+            patches.append({"point": ((l+r)/2,(t+b)/2), "tiles":size})
+    return sorted(patches,key=lambda p:-p["tiles"])
+
+
+def teammate_indicator_point():
+    arrows = find_teammate_indicators()
+    if not arrows:
+        return None
+    dx,dy = normalize_move(arrows[0][0]-ground[0], arrows[0][1]-ground[1], 10)
+    return point_at_tiles(ground,dx,dy)
+
+
+def power_cube_to_collect(enemy_data, teammate_data, safe_range):
+    for cube in find_power_cubes():
+        d = tiles_between(ground,cube)
+        if any(tiles_between(get_entity_pos(m),cube) < d for m in teammate_data):
+            continue
+        if not is_safe_landing(cube):
+            continue
+        path = find_path(cube)
+        if path and tiles_between(path[-1], cube) < 0.5 and not any(
+            tiles_between(get_entity_pos(e),p) <= safe_range for e in enemy_data for p in path
+        ):
+            return cube
+    return None
+
+
+def find_closest_box(player_coords, walls):
+    candidates = [(not is_enemy_hittable(player_coords,p,walls,"attack"), tiles_between(player_coords,p),p) for p in find_boxes()]
+    if not candidates:
+        return None,None
+    _,d,p = min(candidates)
+    return p,d
+
+
+def ball_kick_point():
+    ball = find_ball()
+    if not ball or tiles_between(ground,ball)>1.2:
+        return None
+    if any(tiles_between(get_entity_pos(o),ball)<=tiles_between(ground,ball) for o in enemy_brawler_data + teammate_data):
+        return None
+    ahead = [get_entity_pos(o) for o in teammate_data if get_entity_pos(o)[1]<ground[1]]
+    for p in sorted(ahead,key=lambda p:p[1]):
+        if tiles_between(ground,p)<=8 and not intersects(ground,p,walls,0):
+            return p
+    for i in [0,1,-1,2,-2,3,-3,4,-4]:
+        point = point_at_tiles(ground,8*math.sin(i*0.35),-8*math.cos(i*0.35))
+        if not intersects(ground,point,walls,0):
+            return point
+    return point_at_tiles(ground,0,-8)
+
+
+def find_projectiles(team=None):
+    return [s for s in observed.get("shots",[]) if team is None or s["team"] == team]
+
+
+def compute_enemy_movement(enemy_coords, player_coords=None, player_disp=None):
+    if not tracks:
+        return (0,0)
+    match_track = min(tracks,key=lambda track:get_distance(track["point"],enemy_coords))
+    if tiles_between(match_track["point"],enemy_coords)>2:
+        return (0,0)
+    return tuple(match_track["motion"])
+
+
+def future_position(current_coords,t,movement_vector,move_speed=None):
+    if not movement_vector:
+        return current_coords
+    speed = brawlers_info[brawler].get("speed",720) if move_speed is None else move_speed
+    dx,dy = normalize_move(*movement_vector, speed*t/300)
+    return point_at_tiles(current_coords,dx,dy)
+
+
+def get_aiming_timing():
+    return max(0,min(0.15,time_now()-frame_received_at)),observed.get("delay",0)
+
+
+def predict_attack_launch(player_pos,enemy_pos,enemy_movement,player_speed,enemy_speed):
+    delay = sum(get_aiming_timing())
+    origin = future_position(player_pos,delay,last_movement,player_speed)
+    return origin,(enemy_pos[0]+30*enemy_movement[0]*delay,enemy_pos[1]+30*enemy_movement[1]*delay)
+
+
+def calculate_intercept_point(player_coords,enemy_coords,enemy_movement,projectile_speed=None,enemy_movement_speed=750):
+    speed = (projectile_speed or brawlers_info[brawler].get("projectile_speed",0))*TILE_SIZE/300
+    dx,dy = enemy_coords[0]-player_coords[0],enemy_coords[1]-player_coords[1]
+    d = math.hypot(dx,dy)
+    if not d or speed<=0:
+        return enemy_coords
+    vx,vy = enemy_movement[0]*30,enemy_movement[1]*30
+    side = (dx*vy-dy*vx)/d
+    approach = math.sqrt(max(0,speed*speed-side*side))-(dx*vx+dy*vy)/d
+    if abs(side)>speed or approach<=0 or d*speed>observed["range"]*approach:
+        return enemy_coords
+    return enemy_coords[0]+vx*d/approach,enemy_coords[1]+vy*d/approach
+
+
+def can_escape_auto_aim(current_coords,target_coords,enemy_movement,projectile_speed=None,projectile_radius=None,enemy_movement_speed=750):
+    lead = calculate_intercept_point(current_coords,target_coords,enemy_movement,projectile_speed,enemy_movement_speed)
+    return tiles_between(target_coords,lead)>0.35+(projectile_radius or 0)/300
+
+
+def get_hittable_aim_point(player_pos,enemy_pos,walls_list,skill_type):
+    if is_enemy_hittable(player_pos,enemy_pos,walls_list,skill_type):
+        return enemy_pos
+    dx,dy = normalize_move(enemy_pos[1]-player_pos[1],player_pos[0]-enemy_pos[0],0.3)
+    for sign in [1,-1]:
+        p = point_at_tiles(enemy_pos,sign*dx,sign*dy)
+        if is_enemy_hittable(player_pos,p,walls_list,skill_type):
+            return p
+    return None
+
+
+def incoming_projectiles(horizon=1.0):
+    result = []
+    for shot in find_projectiles("enemy"):
+        vx,vy = shot["velocity"]
+        x,y = (ground[0]-shot["point"][0])/TILE_SIZE,(ground[1]-shot["point"][1])/TILE_SIZE
+        t = (x*vx+y*vy)/(vx*vx+vy*vy)
+        miss = math.hypot(x-t*vx,y-t*vy)
+        if 0<=t<=horizon and miss<shot["radius"]+0.5:
+            result.append(dict(shot,time_to_hit=t,miss=miss))
+    return sorted(result,key=lambda item:item["time_to_hit"])
+
+
+wall_stop_distance = None
+
+
+def simulate_dodge_scores(head,walks,shots,horizon,step,clearance,weight):
+    if not head or step<=0:
+        raise ValueError("Invalid dodge interval")
+    scores = []
+    first_gap,first_time = clearance,horizon
+    for vx,vy in walks:
+        gaps = []
+        for x,y,sx,sy,radius,spread,stop,_ in shots:
+            closest = clearance
+            for i in range(min(100,int(min(stop,horizon)/step)+1)):
+                t = i*step
+                px,py = head[min(i,len(head)-1)]
+                extra = max(0,i+1-len(head))*step
+                gap = math.hypot(px+vx*extra-x-sx*t,py+vy*extra-y-sy*t)-radius-spread*t*math.hypot(sx,sy)
+                closest = min(closest,gap)
+                if not scores and gap<first_gap:
+                    first_gap,first_time = gap,t
+            gaps.append(closest)
+        worst = min(gaps) if gaps else clearance
+        scores.append(worst+weight*(sum(min(0,g) for g in gaps)-min(0,worst)))
+    return scores,first_gap,first_time

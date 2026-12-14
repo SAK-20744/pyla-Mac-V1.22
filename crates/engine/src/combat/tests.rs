@@ -206,3 +206,21 @@ fn custom_actions_follow_profile_permissions_and_independent_cooldowns() -> Resu
     );
     Ok(())
 }
+
+#[test]
+fn explicit_style_aims_reach_individual_touches() -> Result<()> {
+    let settings = Settings::default();
+    let frame = Frame::bgr(10, 10, vec![0; 300])?;
+    let entry = Entry::default();
+    let t = tick(&frame, &settings, &entry);
+    let d = Decision {
+        script_actions: Some(vec!["attack".into(), "super".into()]),
+        script_aims: vec![Some([1., 0.]), Some([0., -1.])],
+        ..action()
+    };
+    let mut touch = SimulatedTouch::default();
+    Combat::new(&settings.controls).apply(&mut touch, &d, &t, || true)?;
+    assert_eq!(touch.actions[1]["aim"], json!([1., 0.]));
+    assert_eq!(touch.actions[2]["aim"], json!([0., -1.]));
+    Ok(())
+}
