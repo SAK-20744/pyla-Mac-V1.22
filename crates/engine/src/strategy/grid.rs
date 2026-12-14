@@ -163,7 +163,10 @@ impl Reduction {
     // Share the same passability rules between route costs and direct steering.
     // Keep the detector's mask intact for other brawlers and vision diagnostics.
     pub fn movement_mask(&mut self, mask: &Terrain, brawler: &str) -> Terrain {
-        if !brawler.trim().eq_ignore_ascii_case("eve") {
+        if !["Alli", "Angelo", "Eve", "Juju", "Shade", "Wendy"]
+            .iter()
+            .any(|name| brawler.trim().eq_ignore_ascii_case(name))
+        {
             self.water_cache = None;
             return mask.clone();
         }
@@ -331,7 +334,7 @@ impl Grid {
 mod tests {
     use super::*;
     #[test]
-    fn eve_crosses_water_but_still_respects_walls() {
+    fn hover_crosses_water_but_still_respects_walls() {
         let mut mask = Terrain {
             w: 40,
             h: 40,
@@ -344,8 +347,10 @@ mod tests {
         }
         let mut cache = Reduction::default();
         let eve = cache.movement_mask(&mask, "Eve");
-        let reused = cache.movement_mask(&mask, "eve");
-        assert!(Arc::ptr_eq(&eve.data, &reused.data));
+        for name in ["alli", "Angelo", "eve", "Juju", "Shade", "Wendy"] {
+            let reused = cache.movement_mask(&mask, name);
+            assert!(Arc::ptr_eq(&eve.data, &reused.data));
+        }
         assert_eq!(eve.data[39], 14);
         assert!(eve.clear([0.25, 0.5], [0.75, 0.5], true));
         assert!(!eve.clear([0.25, 0.5], [0.95, 0.5], true));
