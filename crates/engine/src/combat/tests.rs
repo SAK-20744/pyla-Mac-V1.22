@@ -435,3 +435,111 @@ fn support_cooldown_does_not_block_an_enemy_shot() -> Result<()> {
     assert_eq!(control.apply(&mut touch, &d, &t, || true)?, "attack");
     Ok(())
 }
+
+#[test]
+fn aimed_gadgets_use_distance_and_skip_obstructed_casts() -> Result<()> {
+    use crate::vision::{Detection, Terrain};
+    let frame = Frame::bgr(160, 100, [0, 255, 0].repeat(16000))?;
+    let objects = ["player", "enemy"].map(|label| Detection {
+        label,
+        point: [if label == "player" { 0.4 } else { 0.525 }, 0.5],
+        score: 1.,
+        bounds: [0.; 4],
+    });
+    let mask = Terrain {
+        w: 160,
+        h: 100,
+        data: vec![0; 16000].into(),
+    };
+    let wall = Terrain {
+        data: vec![1; 16000].into(),
+        ..mask.clone()
+    };
+    for (name, mode, expected) in [
+        ("Gale", "deny", 0.14),
+        ("Spike", "cover", 0.085),
+        ("Spike", "place", 0.2),
+    ] {
+        let settings = Settings::parse(&format!(
+            "[[queue]]\nbrawler='{name}'\ngadget_mode='{mode}'\ngadget_range=0.25"
+        ))?;
+        let mut t = tick(&frame, &settings, &settings.queue[0]);
+        t.objects = &objects;
+        t.terrain = Some(&wall);
+        let d = Decision {
+            target_label: Some("enemy"),
+            enemy_point: Some(objects[1].point),
+            direction: None,
+            ..action()
+        };
+        let mut control = Combat::new(&settings.controls);
+        let mut touch = SimulatedTouch::default();
+        assert_eq!(control.apply(&mut touch, &d, &t, || true)?, "attack");
+        assert!(!control.cooldowns.contains_key("gadget"));
+        t.terrain = Some(&mask);
+        t.now += 0.5;
+        t.captured_at = t.now;
+        assert_eq!(control.apply(&mut touch, &d, &t, || true)?, "gadget");
+        let event = touch.actions.last().unwrap();
+        assert_eq!(event["swipe"][0], json!(settings.controls["gadget"]));
+        let dx = event["swipe"][1][0].as_f64().unwrap() - settings.controls["gadget"][0];
+        assert!((dx * frame.ratio() / 0.09 - expected / 0.25).abs() < 1e-6);
+        assert_eq!(event["ms"], 72);
+    }
+    Ok(())
+}
+
+#[test]
+fn gadget_scripts_preserve_placement_and_respect_tap_mode() -> Result<()> {
+    use crate::vision::{Detection, Terrain};
+    let frame = Frame::bgr(100, 100, vec![0; 30000])?;
+    let objects = [Detection {
+        label: "player",
+        point: [0.5, 0.5],
+        score: 1.,
+        bounds: [0.; 4],
+    }];
+    let mask = Terrain {
+        w: 100,
+        h: 100,
+        data: vec![0; 10000].into(),
+    };
+    let settings = Settings::default();
+    for (mode, scale) in [
+        (GadgetMode::Place, 0.5),
+        (GadgetMode::Direction, 1.),
+        (GadgetMode::Tap, 0.),
+    ] {
+        let entry = Entry {
+            gadget_mode: mode,
+            gadget_range: 0.2,
+            ..Default::default()
+        };
+        let mut t = tick(&frame, &settings, &entry);
+        t.objects = &objects;
+        t.terrain = Some(&mask);
+        let mut d = Decision {
+            script_actions: Some(vec!["gadget".into()]),
+            ..Default::default()
+        };
+        let mut touch = SimulatedTouch::default();
+        let mut control = Combat::new(&settings.controls);
+        if mode != GadgetMode::Tap {
+            assert_eq!(control.apply(&mut touch, &d, &t, || true)?, "Waiting");
+            assert!(touch.actions.is_empty());
+        }
+        d.script_aims = vec![Some([0., -1.])];
+        d.script_lengths = vec![Some(108.)];
+        assert_eq!(control.apply(&mut touch, &d, &t, || true)?, "gadget");
+        let start = settings.controls["gadget"];
+        if mode == GadgetMode::Tap {
+            assert_eq!(touch.actions[0], json!({"tap":start,"aim":null}));
+        } else {
+            let y = touch.actions[0]["swipe"][1][1].as_f64().unwrap();
+            assert!((start[1] - y - scale * 0.09).abs() < 1e-6);
+        }
+    }
+    assert!(Settings::parse("[[queue]]\ngadget_range=0.0").is_err());
+    assert!(Settings::parse("[[queue]]\ngadget_mode='bad'").is_err());
+    Ok(())
+}

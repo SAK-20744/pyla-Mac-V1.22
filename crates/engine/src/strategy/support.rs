@@ -162,7 +162,7 @@ pub(super) fn shot(
     best
 }
 
-fn deployable(scene: &Scene, p: Point) -> bool {
+pub(super) fn deployable(scene: &Scene, p: Point) -> bool {
     let mask = scene.mask;
     let radius = (mask.h / 55).max(1);
     let x = (p[0] * mask.w as f64) as usize;

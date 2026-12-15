@@ -88,6 +88,18 @@ fn builtin(style: &str) -> bool {
     matches!(style, "balanced" | "survive" | "support" | "custom")
 }
 
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum GadgetMode {
+    #[default]
+    Legacy,
+    Tap,
+    Direction,
+    Place,
+    Cover,
+    Deny,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub struct Entry {
@@ -98,6 +110,8 @@ pub struct Entry {
     pub wins: u64,
     pub trophies: u64,
     pub abilities: Vec<String>,
+    pub gadget_mode: GadgetMode,
+    pub gadget_range: f64,
     pub projectile_speed: f64,
     pub lob: bool,
     pub super_reach: f64,
@@ -117,6 +131,8 @@ impl Default for Entry {
             wins: 0,
             trophies: 0,
             abilities: ABILITIES.map(String::from).into(),
+            gadget_mode: GadgetMode::Legacy,
+            gadget_range: 0.24,
             projectile_speed: 0.6,
             lob: false,
             super_reach: 0.43,
@@ -133,6 +149,10 @@ impl Entry {
         self.matches > 0 || self.wins > 0 || self.trophies > 0
     }
     pub fn validate(&self) -> Result<()> {
+        ensure!(
+            (0.05..=2.).contains(&self.gadget_range),
+            "Gadget range must be between 0.05 and 2"
+        );
         ensure!(
             self.projectile_speed.is_finite() && self.projectile_speed >= 0.,
             "Invalid projectile speed"

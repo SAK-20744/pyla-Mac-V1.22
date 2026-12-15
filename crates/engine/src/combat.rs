@@ -1,8 +1,8 @@
 mod supers;
 use crate::{
     hud,
-    settings::{Controls, Point},
-    strategy::{Decision, Tick},
+    settings::{Controls, GadgetMode, Point},
+    strategy::{Decision, Tick, gadget_aim},
 };
 use anyhow::{Result, bail, ensure};
 use serde_json::{Value, json};
@@ -87,6 +87,23 @@ fn aimed_super(touch: &mut dyn Touch, start: Point, aim: Point, ratio: f64) -> R
     let [x, y] = start;
     let end = [x + aim[0] * 0.09 / ratio, y + aim[1] * 0.09];
     touch.swipe(start, end.map(|v| v.clamp(0., 1.)), 72)
+}
+
+fn gadget_end(start: Point, aim: Point, ratio: f64) -> Option<Point> {
+    // The default gadget sits near the bottom edge. Scale both axes
+    // together so a diagonal cast keeps its angle.
+    let delta = [aim[0] * 0.09 / ratio, aim[1] * 0.09];
+    let mut scale = 1_f64;
+    for (p, v) in start.into_iter().zip(delta) {
+        if v > 0. {
+            scale = scale.min((1. - p) / v);
+        }
+        if v < 0. {
+            scale = scale.min(-p / v);
+        }
+    }
+    let end: Point = std::array::from_fn(|i| (start[i] + scale * delta[i]).clamp(0., 1.));
+    (((end[0] - start[0]) * ratio).hypot(end[1] - start[1]) >= 0.012).then_some(end)
 }
 
 impl Combat {
@@ -206,6 +223,7 @@ impl Combat {
             ability = None;
         }
         let mut special = None;
+        let mut gadget = None;
         for (key, hues) in CHARGED {
             if decision.holding_ball
                 || !entry.abilities.iter().any(|a| a == key)
@@ -228,6 +246,14 @@ impl Combat {
             if key == "super" {
                 special = self.supers.aim(tick);
                 if special.is_none() {
+                    continue;
+                }
+            }
+            if key == "gadget" && !matches!(entry.gadget_mode, GadgetMode::Legacy | GadgetMode::Tap)
+            {
+                gadget = gadget_aim(tick, decision, None)
+                    .and_then(|aim| gadget_end(self.points[key], aim, tick.frame.ratio()));
+                if gadget.is_none() {
                     continue;
                 }
             }
@@ -262,6 +288,13 @@ impl Combat {
                 return Ok(self.idle());
             };
             self.supers.cast(touch, self.points[ability], tick, aim)?;
+        } else if ability == "gadget"
+            && !matches!(entry.gadget_mode, GadgetMode::Legacy | GadgetMode::Tap)
+        {
+            let Some(end) = gadget else {
+                return Ok(self.idle());
+            };
+            touch.swipe(self.points[ability], end, 72)?;
         } else if matches!(ability, "attack" | "pass" | "shoot") {
             touch.tap(attack, decision.aim)?;
             if supporting {
@@ -352,6 +385,29 @@ impl Combat {
                         };
                         self.supers.cast(touch, self.points[key], tick, dir)?;
                         self.cooldowns.insert(key, now + self.supers.delay(0.8));
+                        result = key;
+                        break;
+                    }
+                    if key == "gadget" && tick.entry.gadget_mode != GadgetMode::Legacy {
+                        if decision.holding_ball {
+                            continue;
+                        }
+                        if tick.entry.gadget_mode == GadgetMode::Tap {
+                            touch.tap(self.points[key], None)?;
+                        } else {
+                            let Some(end) =
+                                gadget_aim(tick, decision, Some(index)).and_then(|aim| {
+                                    gadget_end(self.points[key], aim, tick.frame.ratio())
+                                })
+                            else {
+                                continue;
+                            };
+                            if !fresh() {
+                                return self.suspend(touch);
+                            }
+                            touch.swipe(self.points[key], end, 72)?;
+                        }
+                        self.cooldowns.insert(key, now + 0.8);
                         result = key;
                         break;
                     }

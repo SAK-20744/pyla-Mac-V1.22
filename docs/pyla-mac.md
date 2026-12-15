@@ -272,3 +272,20 @@ In a friendly match with the native Balanced or Support controller, use badge re
 - Watch an enemy heal between hits. The previous damage estimate expires on a health increase above four percentage points, a track break, or two seconds without a sample. Nearby allies, overlapping enemies and marked damage can invalidate attribution. The estimate is a bar fraction, not exact damage by level.
 - Compare a side dodge in open space with a diagonal exit at a corner. Confirm that the new position clears the wall before shooting. Compare portal decisions on fast and slow tiles. Camera motion and tile labels affect the estimated travel time.
 - In Brawl Ball, have a defender cross a previously clear goal lane. After three observations the controller considers the defender's predicted path. Shot speed and the half-second prediction horizon are estimates. Check the chosen side and whether the pass or shot actually registered.
+
+### Aiming gadgets in MuMu
+
+In Brawlers, edit a queue entry, open Combat settings, enable Gadget and select Gadget aiming. Save the profile. The mode is per entry. Check it when you change the equipped gadget. Alyp does not read your loadout. Original preserves the existing native tap and any explicit script aim.
+
+| Mode | TOML gadget_mode | Behavior |
+| --- | --- | --- |
+| Tap only | tap | Activate without dragging, including scripted casts. |
+| Directional | direction | Drag in the attack lead direction when the lane is clear. Uses the attack speed estimate. |
+| Deploy at target | place | Scale the drag by distance up to gadget range. |
+| Cover | cover | Try to intercept a tracked incoming shot, otherwise place toward the selected enemy at close range. Try this for Spike's Life Plant. |
+| Block approach | deny | Try a placement 70% of the way toward the predicted enemy direction. Try this for Gale's Twister. |
+| Original | legacy | Preserve old profiles. |
+
+Enable projectile dodge for incoming shot tracking. Native casts still need an active enemy engagement and a charged gadget. Placement modes require visible clear ground. Cover and Block approach can try shorter placements. Explicit script coordinates take precedence and are capped at gadget range. If an aimed cast cannot be planned, the controller saves the gadget.
+
+For a friendly match, start with the bot stopped and drag the equipped gadget manually. If the game does not display a movable indicator, use Tap only. Estimate gadget_range as the maximum placement distance in pixels divided by the game image height. The initial 0.24 is a calibration estimate. Start Alyp, compare close and distant placements, then repeat beside a wall. Watch for a 72 ms drag and confirm where the object actually appears. Button position, gesture radius and game mechanics can affect results.

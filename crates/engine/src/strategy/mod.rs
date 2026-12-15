@@ -2,6 +2,8 @@ mod ball;
 mod bushes;
 mod damage;
 mod duel;
+mod gadget;
+pub(crate) use gadget::gadget_aim;
 mod gas;
 mod grid;
 mod motion;
@@ -43,6 +45,10 @@ pub struct Decision {
     pub path: Vec<Point>,
     pub target_label: Option<&'static str>,
     pub holding_ball: bool,
+    #[serde(skip)]
+    pub enemy_point: Option<Point>,
+    #[serde(skip)]
+    pub cover_offset: Option<Point>,
     #[serde(skip)]
     pub script_aims: Vec<Option<Point>>,
     #[serde(skip)]
@@ -746,6 +752,22 @@ impl Strategy {
             None
         };
         let mut decision = Decision {
+            cover_offset: if tick.entry.gadget_mode == crate::settings::GadgetMode::Cover
+                && !holding
+            {
+                gadget::cover_point(
+                    &scene,
+                    &self.senses.shots,
+                    now - stamp,
+                    tick.entry.gadget_range,
+                )
+            } else {
+                None
+            },
+            enemy_point: targets
+                .selected
+                .filter(|o| o.label == "enemy")
+                .map(|o| o.point),
             aim: targets.aim,
             ability: targets.aim.map(|_| "attack"),
             holding_ball: holding,

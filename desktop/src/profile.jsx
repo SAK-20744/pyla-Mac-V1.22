@@ -29,6 +29,7 @@ const defaultAbilities = ["super", "gadget", "hypercharge"];
 const defaultEntry = {
   brawler: "", style: "balanced", matches: 0, wins: 0, trophies: 0,
   reach: 0.43, super_reach: 0.43, retreat_range: 0, projectile_speed: 0.6, hold_seconds: 0,
+  gadget_mode: "legacy", gadget_range: 0.24,
   lob: false, super_lob: false, manual_selection: false, abilities: defaultAbilities,
 };
 
@@ -489,6 +490,34 @@ function QueueEditor({ editing, entry, rows, doc, setProfile, edit, move, remove
         >
           Use brawler defaults
         </Button>
+        <label>
+          Gadget aiming
+          <Dropdown
+            label="Gadget aiming"
+            value={selected.gadget_mode}
+            onChange={value => field("gadget_mode", value)}
+            options={[
+              ["legacy", "Original (tap or script)"],
+              ["tap", "Tap only"],
+              ["direction", "Directional · lead enemy"],
+              ["place", "Deploy at target"],
+              ["cover", "Cover · Spike Life Plant"],
+              ["deny", "Block approach · Gale Twister"],
+            ]}
+          />
+        </label>
+        {!["legacy", "tap"].includes(selected.gadget_mode) && <>
+          <NumberSetting
+            label="Gadget range (screen heights)"
+            min={0.05} max={2} step="any"
+            value={selected.gadget_range}
+            onChange={value => field("gadget_range", value)}
+          />
+          <p className="hint">
+            Match the equipped gadget in game. Use Tap only if dragging
+            does not show an aim indicator. Range starts at an estimate.
+          </p>
+        </>}
         <NumberSetting
           className="hold-field"
           label="Attack hold time (s)"
