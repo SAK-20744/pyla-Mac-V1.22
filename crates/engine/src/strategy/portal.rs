@@ -16,7 +16,7 @@ fn color(frame: &Frame, grid: &Grid, cell: Cell) -> Option<usize> {
 
 // Require two compact, separated pads of one color in the current view.
 // Ignore off-screen links, partial edge detections and ambiguous pairs.
-fn pads(scene: &Scene, frame: &Frame, grid: &Grid) -> Option<[Cell; 2]> {
+fn pads(scene: &Scene, frame: &Frame, grid: &Grid) -> Vec<[Cell; 2]> {
     let mask = scene.mask;
     type Cluster = (Cell, Vec<Cell>, [usize; 2]);
     let mut clusters = Vec::<Cluster>::new();
@@ -32,8 +32,8 @@ fn pads(scene: &Scene, frame: &Frame, grid: &Grid) -> Option<[Cell; 2]> {
                 clusters.push(([x, y], Vec::new(), [0; 2]));
                 clusters.len() - 1
             });
-            if i > 1 || x == 0 || x + 1 == grid.w || y == 0 || y + 1 == grid.h {
-                return None;
+            if i >= 8 {
+                return Vec::new();
             }
             clusters[i].1.push([x, y]);
             if let Some(k) = color(frame, grid, [x, y]) {
@@ -41,21 +41,32 @@ fn pads(scene: &Scene, frame: &Frame, grid: &Grid) -> Option<[Cell; 2]> {
             }
         }
     }
-    let [a, b] = clusters.as_slice() else {
-        return None;
-    };
-    let same = (0..2).any(|k| {
-        [a, b]
+    let mut pairs = Vec::new();
+    for k in 0..2 {
+        let mut group = clusters
             .iter()
-            .all(|c| c.2[k] >= 2 && c.2[k] > c.2[1 - k] * 2)
-    });
-    if !same {
-        return None;
+            .filter(|c| c.2[k] >= 2 && c.2[k] > 2 * c.2[1 - k]);
+        if let (Some(a), Some(b), None) = (group.next(), group.next(), group.next()) {
+            let pair = [a, b]
+                .map(|c| [0, 1].map(|axis| c.1.iter().map(|p| p[axis]).sum::<usize>() / c.1.len()));
+            if [a, b].iter().all(|c| {
+                c.1.iter()
+                    .all(|&[x, y]| x > 0 && y > 0 && x + 1 < grid.w && y + 1 < grid.h)
+            }) && pair.iter().all(|&p| {
+                grid.cost(p) > 0.
+                    && grid.cost(p) <= 5.
+                    && grid.gas_distance(p) > gas::MARGIN
+                    && !scene.objects.iter().any(|o| {
+                        o.label == "enemy"
+                            && super::norm(super::relative(o.point, grid.center(p), scene.ratio))
+                                < 0.32
+                    })
+            }) {
+                pairs.push(pair);
+            }
+        }
     }
-    let pair = [a, b].map(|c| [0, 1].map(|k| c.1.iter().map(|p| p[k]).sum::<usize>() / c.1.len()));
-    pair.iter()
-        .all(|&p| grid.cost(p) > 0. && grid.gas_distance(p) > gas::MARGIN)
-        .then_some(pair)
+    pairs
 }
 
 fn cost(path: &[Cell], grid: &Grid) -> f32 {
@@ -76,7 +87,10 @@ pub(super) fn shortcut(scene: &Scene, frame: &Frame, grid: &Grid, walk: &Path) -
     if walk.len() < 14 || !scene.mask.data.contains(&8) {
         return None;
     }
-    let [a, b] = pads(scene, frame, grid)?;
+    let pairs = pads(scene, frame, grid);
+    if pairs.is_empty() {
+        return None;
+    }
     let mut field = grid.clone();
     for y in 0..grid.h {
         for x in 0..grid.w {
@@ -90,26 +104,44 @@ pub(super) fn shortcut(scene: &Scene, frame: &Frame, grid: &Grid, walk: &Path) -
             }
         }
     }
-    let mut planner = Planner::new(field.into());
+    // Compare against walking without accidentally entering a pad.
     let mut best = cost(walk, grid);
     let mut choice = None;
-    for (entry, exit) in [(a, b), (b, a)] {
-        let approach = planner.find(walk[0], Route::Nearest(vec![entry]));
-        let onward = planner.find(exit, Route::Nearest(vec![*walk.last()?]));
-        if approach.last() != Some(&entry)
-            || onward.last() != walk.last()
-            || approach
-                .iter()
-                .chain(onward.iter())
-                .any(|&p| grid.gas_distance(p) <= gas::MARGIN || grid.cost(p) > 5.)
-        {
-            continue;
+    for [a, b] in pairs {
+        let mut route_grid = field.clone();
+        for y in 0..grid.h {
+            for x in 0..grid.w {
+                let i = grid.index([x, y]);
+                if grid.costs[i] > 5.
+                    || (field.costs[i] < grid.costs[i]
+                        && ![a, b]
+                            .iter()
+                            .any(|p| p[0].abs_diff(x) <= 2 && p[1].abs_diff(y) <= 2))
+                {
+                    route_grid.costs[i] = 0.;
+                }
+            }
         }
-        // Estimated activation time and a margin for uncertain timing, in cells.
-        let total = cost(&approach, &planner.grid) + 8. + cost(&onward, &planner.grid);
-        if total < best {
-            best = total;
-            choice = Some(approach);
+        let mut planner = Planner::new(route_grid.into());
+
+        for (entry, exit) in [(a, b), (b, a)] {
+            let approach = planner.find(walk[0], Route::Nearest(vec![entry]));
+            let onward = planner.find(exit, Route::Nearest(vec![*walk.last()?]));
+            if approach.last() != Some(&entry)
+                || onward.last() != walk.last()
+                || approach
+                    .iter()
+                    .chain(onward.iter())
+                    .any(|&p| grid.gas_distance(p) <= gas::MARGIN || grid.cost(p) > 5.)
+            {
+                continue;
+            }
+            // Estimated activation time and a margin for uncertain timing, in cells.
+            let total = cost(&approach, &planner.grid) + 8. + cost(&onward, &planner.grid);
+            if total < best {
+                best = total;
+                choice = Some(approach);
+            }
         }
     }
     choice
@@ -120,6 +152,17 @@ mod tests {
     use super::*;
     use crate::vision::{Detection, Terrain};
 
+    #[test]
+    fn floor_costs_change_route_timing() {
+        let grid = Grid {
+            w: 3,
+            h: 2,
+            costs: vec![1., 0.8, 0.8, 1., 2., 2.],
+            clearance: vec![],
+            fastest: 0.8,
+        };
+        assert!(cost(&[[0, 0], [1, 0], [2, 0]], &grid) < cost(&[[0, 1], [1, 1], [2, 1]], &grid));
+    }
     #[test]
     fn only_shortcut_through_a_matching_pair() {
         let mut data = vec![0; 1600];
@@ -154,6 +197,23 @@ mod tests {
         for row in pixels.as_chunks_mut::<120>().0 {
             row[90..99].copy_from_slice(&[0, 240, 40].repeat(3));
         }
+        let mut two = mask.clone();
+        let data = std::sync::Arc::make_mut(&mut two.data);
+        for y in 8..11 {
+            for x in [6, 7, 8, 30, 31, 32] {
+                data[y * 40 + x] = 8;
+            }
+        }
+        let mut colors = [220, 40, 20].repeat(1600);
+        for i in 8 * 40..11 * 40 {
+            colors[3 * i..3 * i + 3].copy_from_slice(&[0, 240, 40]);
+        }
+        let dual = Frame::bgr(40, 40, colors).unwrap();
+        let dual_scene = Scene {
+            mask: &two,
+            ..scene
+        };
+        assert_eq!(pads(&dual_scene, &dual, &grid).len(), 2);
         let mixed = Frame::bgr(40, 40, pixels).unwrap();
         assert!(shortcut(&scene, &mixed, &grid, &walk).is_none());
     }

@@ -682,6 +682,9 @@ impl Strategy {
             .and_then(unit)
             .or_else(|| unit([x, y]));
         }
+        if rounds == Some(0) && conserve {
+            targets.aim = None;
+        }
         if recovering {
             let urgent = outlook == duel::Outlook::Finish
                 || targets
@@ -879,6 +882,7 @@ impl Strategy {
             && !targets.ball_near
             && gas.is_none()
             && tick.settings.read_badges
+            && outlook != duel::Outlook::Finish
             && matches!(tick.entry.style.as_str(), "balanced" | "support")
             && let Some(aim) = support::shot(
                 &scene,
@@ -1001,12 +1005,11 @@ impl Strategy {
             && path
                 .iter()
                 .skip(1)
-                .take(2)
+                .take(4)
                 .any(|&p| grid.cost(p) > 1. && damage::marked(&scene, grid.center(p)))
         {
-            if !retreat
-                && let Some(route) =
-                    damage::detour(&scene, pickup_grid.as_ref().unwrap_or(&grid), &path)
+            if let Some(route) =
+                damage::detour(&scene, pickup_grid.as_ref().unwrap_or(&grid), &path)
             {
                 decision.direction = step(&route).and_then(unit);
                 dest.1 = "Routing around damage zone";
@@ -1026,6 +1029,7 @@ impl Strategy {
             && !tick.entry.brawler.is_empty()
             && let Some(dir) = decision.direction
         {
+            let mut since = stamp;
             if let Some((prior, at, reason)) = course
                 && dest.1 == reason
                 && (0.0..0.15).contains(&(stamp - at))
@@ -1037,9 +1041,10 @@ impl Strategy {
                     && mask.clear(pos, to, true)
                 {
                     decision.direction = Some(prior);
+                    since = at;
                 }
             }
-            self.course = decision.direction.map(|d| (d, stamp, dest.1));
+            self.course = decision.direction.map(|d| (d, since, dest.1));
         }
         decision.reason = dest.1.into();
         decision.path = path.iter().map(|&p| grid.center(p)).collect();

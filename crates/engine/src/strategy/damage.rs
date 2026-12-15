@@ -82,7 +82,8 @@ impl Escape {
             self.heading = None;
             self.until = now;
         }
-        let danger = marked(scene, scene.player.point);
+        let danger = marked(scene, scene.player.point)
+            || (hit && planner.grid.cost(planner.grid.cell(scene.player.point)) >= 8.);
         if danger {
             self.until = now + 0.45;
         } else if hit && enemy.is_none() {

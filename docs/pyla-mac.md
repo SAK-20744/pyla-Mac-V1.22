@@ -253,3 +253,13 @@ Quit Alyp and back up the current app and profile. Extract the release ZIP on ma
 6. Test a blocked approach to a cube near marked damage. Expect a safe detour or a wait. Retreat and gas handling have priority. Unmarked effects still depend on health changes.
 
 For repeatable comparisons, keep the same profile, frame rate, emulator resolution and recording. Record support attempts, successful heals or shields, wasted shots, and delays separately from general match outcomes. Keep recordings and personal profiles outside the repository.
+
+### Additional match checks for the support update
+
+Use the same controls, capture size and profile for both builds. Record the action and the observed outcome separately. The automated fixtures exercise decisions on constructed frames. They cannot establish hit rates, real health bar colors, or input timing in MuMu.
+
+- Cross two allies vertically. During overlapping bars, check for a withheld heal and reacquisition once separated. For Pam, test a wall and damaging ground immediately beside a valid placement. Check the actual turret center after the drag.
+- In an isolated duel, compare a large incoming hit with a small one, then switch opponents. An estimate should expire on a track change. Check that a confirmed empty magazine stops normal attacks, and that a recovered player can use a partial reload.
+- Check both colors of portal together. The route compares terrain costs with an estimated activation delay. Only visible matched pairs are eligible. Unknown exits, ambiguous colors and enemies near an exit can prevent a shortcut. Floor weights and the delay are estimates.
+- Compare a narrow goal lane, a keeper blocking the middle and a damage zone between the carrier and the goal. Check for a shot instead of a walk through marked damage. Test with a free lane on each side.
+- Check a crossing volley, a corner with two opponents and a retreat beside marked ground. Red highlight tracking can miss effects or confuse team colors. Avoidance relies on the terrain mask, motion history and readable health bars.

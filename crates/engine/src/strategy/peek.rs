@@ -74,6 +74,10 @@ pub(super) fn check(
                     risk += 0.55 - dist;
                 }
             }
+            // Avoid stepping out into a second close opponent.
+            if risk - offset.abs() > 0.28 {
+                continue;
+            }
             if risk < cost {
                 cost = risk;
                 best = Some(p);

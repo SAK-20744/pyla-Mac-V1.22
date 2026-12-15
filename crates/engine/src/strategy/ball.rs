@@ -89,29 +89,69 @@ pub(super) enum Play {
     Regular,
 }
 
+// Allow space on either side of the ball. A carrier needs a wider
+// corridor and must not walk through a damaging floor just to score.
+fn corridor(scene: &Scene, goal: Point, radius: f64, carry: bool) -> bool {
+    let from = scene.player.point;
+    let Some([dx, dy]) = unit(scene.offset(goal)) else {
+        return false;
+    };
+    [-radius, 0., radius].into_iter().all(|r| {
+        let shift = |[x, y]: Point| [x - dy * r / scene.ratio, y + dx * r];
+        let start = shift(from);
+        let end = shift(goal);
+        end.iter().all(|v| (0.0..1.).contains(v))
+            && scene.mask.clear(start, end, true)
+            && (!carry
+                || (1..=8).all(|i| {
+                    let t = i as f64 / 8.;
+                    let p = std::array::from_fn(|j| start[j] + (end[j] - start[j]) * t);
+                    !super::damage::marked(scene, p)
+                }))
+    })
+}
+
 fn choose(scene: &Scene, mouth: Mouth, healthy: bool) -> Play {
     let [x, y] = mouth.center;
-    let mut carry = None;
-    for side in [0., -0.32, 0.32, -0.43, 0.43] {
+    let mut best = Play::Regular;
+    let mut high = f64::NEG_INFINITY;
+    for side in [0., -0.16, 0.16, -0.32, 0.32, -0.43, 0.43] {
         let p = [x + mouth.width * side, y];
-        if !open(scene, p) {
+        if !open(scene, p) || !corridor(scene, p, 0.011, false) {
             continue;
         }
         let d = scene.distance(p);
-        if d < 0.07 || healthy && d < 0.14 {
-            return Play::Carry(p);
+        let [dx, dy] = scene.offset(p);
+        let mut gap = 0.13_f64;
+        for o in scene
+            .objects
+            .iter()
+            .filter(|o| matches!(o.label, "enemy" | "enemy_spawnable"))
+        {
+            let [a, b] = scene.offset(o.point);
+            let t = ((a * dx + b * dy) / (d * d)).clamp(0., 1.);
+            gap = gap.min((a - t * dx).hypot(b - t * dy));
         }
-        if d <= 0.32 {
-            return Play::Shoot(p);
+        let close = d < 0.07 || healthy && d < 0.14;
+        let carry = (close || d > 0.32 && (healthy || d < 0.4))
+            && gap > 0.085
+            && corridor(scene, p, 0.032, true);
+        let (rank, play) = if close && carry {
+            (3., Play::Carry(p))
+        } else if d <= 0.32 {
+            (2., Play::Shoot(p))
+        } else if carry {
+            (1., Play::Carry(p))
+        } else {
+            continue;
+        };
+        let score = rank + gap - 0.04 * side.abs() - 0.05 * d;
+        if score > high {
+            best = play;
+            high = score;
         }
-        carry.get_or_insert(p);
     }
-    if let Some(p) = carry
-        && (healthy || scene.distance(p) < 0.4)
-    {
-        return Play::Carry(p);
-    }
-    Play::Regular
+    best
 }
 
 // Hockey requires releasing the puck even at the goal line.
@@ -208,6 +248,13 @@ mod tests {
         assert!(matches!(choose(&scene, mouth, true), Play::Carry(_)));
         assert!(matches!(choose(&scene, mouth, false), Play::Shoot(_)));
         assert!(matches!(hockey(&scene, mouth), Play::Shoot(_)));
+        let hazard = Terrain {
+            data: Arc::new(vec![12; 10000]),
+            ..mask.clone()
+        };
+        scene.mask = &hazard;
+        assert!(matches!(choose(&scene, mouth, true), Play::Shoot(_)));
+        scene.mask = &mask;
         mouth.center[1] = 0.04;
         assert!(matches!(hockey(&scene, mouth), Play::Shoot(_)));
         mouth.center[1] = 0.25;
