@@ -77,6 +77,7 @@ const messages = new Set([
   msg("Avoiding Showdown gas"),
   msg("Getting unstuck"),
   msg("Another window is saving this workspace. Try again."),
+  msg("The profile changed in another window. Reopen Alyp before resetting settings."),
   msg("Alyp cannot write to the workspace folder."),
   msg("There is not enough disk space to save the workspace."),
   msg("Choose a brawler"),

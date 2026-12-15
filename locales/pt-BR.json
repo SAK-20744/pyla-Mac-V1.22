@@ -546,6 +546,13 @@
     "Set a target": "Defina uma meta",
     "Remove queue entry {position}: {brawler}": "Remover a entrada {position}: {brawler}",
     "Choose a brawler to build the queue.": "Escolha um brawler para montar a fila.",
+    "Use default region": "Usar região padrão",
+    "Reset settings": "Restaurar configurações",
+    "Settings reset": "Configurações restauradas",
+    "Reset settings?": "Restaurar as configurações?",
+    "Restore the default appearance, performance, controls, calibration and alerts.": "A aparência, o desempenho, os controles, a calibração e os alertas voltarão às configurações padrão.",
+    "Your name, accounts, saved keys, queue, playstyles and history will stay intact.": "Seu nome, suas contas, as chaves salvas, a fila, os estilos de jogo e o histórico serão mantidos.",
+    "Running sessions and bots keep their settings until restarted.": "As sessões e os bots em execução manterão as configurações atuais até serem reiniciados.",
     "Clear queue?": "Limpar a fila?",
     "This removes all {count} entries from the current profile.": {
       "one": "Você vai remover {count} brawler do perfil atual.",
@@ -827,6 +834,7 @@
     "Power cube": "Cubo de energia",
     "Box": "Caixa",
     "Another window is saving this workspace. Try again.": "Outra janela está salvando o espaço de trabalho. Tente de novo.",
+    "The profile changed in another window. Reopen Alyp before resetting settings.": "O perfil foi alterado em outra janela. Abra o Alyp novamente antes de restaurar as configurações.",
     "Alyp cannot write to the workspace folder.": "O Alyp não consegue gravar na pasta do espaço de trabalho.",
     "There is not enough disk space to save the workspace.": "Não há espaço em disco para salvar os dados."
   },

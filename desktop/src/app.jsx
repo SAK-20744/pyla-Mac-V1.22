@@ -28,7 +28,7 @@ import { Checkbox } from "../ui/Checkbox";
 import { Debug } from "./debug-view";
 import { IconButton } from "../ui/IconButton";
 import { Logs } from "./logs-view";
-import { SettingsContent, SettingsPanel, Playstyles } from "./workspace";
+import { ResetSettings, SettingsContent, SettingsPanel, Playstyles } from "./workspace";
 import { History } from "./history-view";
 import { Profile, gameModeLabel, gameModes, readProfile } from "./profile";
 import { Dropdown } from "./dropdown";
@@ -118,6 +118,7 @@ function App() {
     theme === "system" ? (systemDark ? "dark" : "light") : theme;
   const lightChrome = resolvedTheme === "light" && displayName !== "";
   const [settingsTab, setSettingsTab] = useState("device");
+  const [settingsRevision, setSettingsRevision] = useState(0);
   const [roster, setRoster] = useState(null);
   const [editing, setEditing] = useState(null);
   const [editorFocus, requestEditorFocus] = useState(0);
@@ -200,6 +201,29 @@ function App() {
         setSidebarDancer(!enabled);
         throw error;
       }
+    });
+  }
+  function resetSettings() {
+    return task(async () => {
+      const previous = workspace.current;
+      workspace.current = null;
+      let defaults;
+      try {
+        defaults = await api("resetSettings", { profile, name, resolved: system.code });
+      } finally {
+        workspace.current = defaults ? { name, profile: defaults.profile } : previous;
+      }
+      applyLanguage(await loadLanguage("", system, () => defaults.catalog));
+      setLanguagePreference("");
+      setTheme("dark");
+      setSidebarDancer(true);
+      restored({ name, profile: defaults.profile });
+      setSavedProfile(defaults.profile);
+      setCapture(null);
+      setPoints([]);
+      setShowTimings(false);
+      setSettingsRevision(value => value + 1);
+      return true;
     });
   }
   async function task(fn) {
@@ -990,7 +1014,10 @@ function App() {
               {...{ preview, status, statusError, task, api, showTimings, setShowTimings }} />
           ) : page === "settings" ? (
             <section className="page settings-page">
-              <h1>{t("Settings")}</h1>
+              <header className="tools spread">
+                <h1>{t("Settings")}</h1>
+                <ResetSettings disabled={busy} onReset={resetSettings} />
+              </header>
               <nav className="settings-tabs" aria-label={t("Settings sections")}>
                 {[
                   ["appearance", t("Appearance")],
@@ -1008,7 +1035,7 @@ function App() {
                   </Button>
                 ))}
               </nav>
-              <SettingsContent key={settingsTab}>
+              <SettingsContent key={settingsTab + settingsRevision}>
                 {settingsTab === "appearance" && (
                   <div className="settings-stack">
                     <section className="box settings-card personalization-card">

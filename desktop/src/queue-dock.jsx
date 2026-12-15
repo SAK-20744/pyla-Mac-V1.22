@@ -410,7 +410,7 @@ export function QueueDock({
       {confirm && (
         <Dialog
           title={t("Clear queue?")}
-          className="queue-confirm"
+          className="confirm-dialog"
           onClose={() => setConfirm(false)}
         >
           <p>

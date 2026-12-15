@@ -270,6 +270,24 @@ impl Settings {
         Self::from_value(data)
     }
 
+    pub fn reset_preferences(raw: &str) -> Result<String> {
+        let mut profile: toml::Table = toml::from_str(raw.trim_start_matches('\u{feff}'))
+            .map_err(|e: toml::de::Error| anyhow::anyhow!("Invalid profile. {}", e.message()))?;
+        let defaults = toml::Table::try_from(Self::default())?;
+        profile.retain(|key, _| {
+            matches!(
+                key,
+                "queue"
+                    | "player_tag"
+                    | "pyla_styles"
+                    | "custom_priorities"
+                    | "default_playstyle"
+                    | "brawler_playstyles"
+            ) || !defaults.contains_key(key)
+        });
+        Ok(toml::to_string(&profile)?)
+    }
+
     pub fn from_value(mut data: Value) -> Result<Self> {
         let root = data
             .as_object_mut()
@@ -626,6 +644,38 @@ pub fn import_pyla_queue(path: &Path) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn resetting_preferences_preserves_the_queue_and_playstyles() -> Result<()> {
+        let content = r##"
+player_tag = "#QQ2"
+default_playstyle = "support"
+custom_priorities = ["opponents", "objectives", "allies", "explore", "hold"]
+[pyla_styles]
+Example = "move()"
+[brawler_playstyles]
+bull = "pyla:Example"
+[[queue]]
+brawler = "Bull"
+trophies = 1000
+manual_selection = true
+[[queue]]
+brawler = "Colt"
+wins = 5
+"##;
+        let raw = format!(
+            "threads=1\nprovider='cpu'\nconfidence=0.42\nrecord_trace=true\nviewport=[0.1,0.1,0.9,0.9]\ntrophy_region=[0.9,0.1,0.1,0.2]\n{content}"
+        );
+        let reset = Settings::reset_preferences(&raw)?;
+        assert_eq!(Settings::parse(&reset)?, Settings::parse(content)?);
+        assert_eq!(Settings::reset_preferences(&reset)?, reset);
+        assert_eq!(
+            Settings::reset_preferences("queue=[]\ncontrols={}")?.trim(),
+            "queue = []"
+        );
+        assert!(Settings::reset_preferences("broken = [").is_err());
+        Ok(())
+    }
+
     #[test]
     fn every_catalog_entry_can_round_trip_and_keep_individual_defaults() -> Result<()> {
         for row in CATALOG.values() {

@@ -5,7 +5,7 @@
       throw error instanceof Error ? error : new Error(String(error));
     });
   const queued = new Set([
-    "init", "theme", "saveDisplayName", "remember", "saveProfile", "rememberDevice",
+    "init", "theme", "saveDisplayName", "remember", "saveProfile", "resetSettings", "rememberDevice",
     "setSidebarDancer", "loadLanguage", "setLanguage", "saveIntegrationSetting", "saveBotToken", "forgetBotToken",
     "savePushSettings", "forgetPushKey", "closeReady", "discardAndClose",
   ]);

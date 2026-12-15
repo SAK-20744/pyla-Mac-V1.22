@@ -583,6 +583,13 @@
     "Set a target": "Ustaw cel",
     "Remove queue entry {position}: {brawler}": "Usuń pozycję {position}: {brawler}",
     "Choose a brawler to build the queue.": "Wybierz zadymiarza, by utworzyć kolejkę.",
+    "Use default region": "Przywróć domyślny obszar",
+    "Reset settings": "Przywróć ustawienia domyślne",
+    "Settings reset": "Przywrócono ustawienia",
+    "Reset settings?": "Przywrócić ustawienia domyślne?",
+    "Restore the default appearance, performance, controls, calibration and alerts.": "Wygląd, wydajność, sterowanie, kalibracja i powiadomienia wrócą do ustawień domyślnych.",
+    "Your name, accounts, saved keys, queue, playstyles and history will stay intact.": "Nazwa, konta, zapisane klucze, kolejka, style gry i historia pozostaną bez zmian.",
+    "Running sessions and bots keep their settings until restarted.": "Aktywne sesje i boty zachowają bieżące ustawienia do ponownego uruchomienia.",
     "Clear queue?": "Wyczyścić kolejkę?",
     "This removes all {count} entries from the current profile.": {
       "one": "Z bieżącego profilu zostanie usunięta {count} pozycja.",
@@ -872,6 +879,7 @@
     "Power cube": "Kostka mocy",
     "Box": "Skrzynka",
     "Another window is saving this workspace. Try again.": "Inne okno zapisuje obszar roboczy. Spróbuj ponownie.",
+    "The profile changed in another window. Reopen Alyp before resetting settings.": "Profil został zmieniony w innym oknie. Przed przywróceniem ustawień otwórz Alyp ponownie.",
     "Alyp cannot write to the workspace folder.": "Alyp nie może zapisywać danych w folderze obszaru roboczego.",
     "There is not enough disk space to save the workspace.": "Brak miejsca na dysku do zapisania danych."
   },

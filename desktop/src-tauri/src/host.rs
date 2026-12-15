@@ -7,7 +7,7 @@ use crate::{
     vault,
     workspace::{self, Workspace},
 };
-use alyp_engine::{Service, files, i18n::Language, paths::Paths};
+use alyp_engine::{Service, files, i18n::Language, paths::Paths, settings::Settings};
 use anyhow::{Context, Result, bail, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use parking_lot::Mutex;
@@ -186,6 +186,16 @@ impl Host {
     fn preferences(&self, cmd: &str, data: &Value) -> Result<Value> {
         self.edit(|w, roster, current| {
             match cmd {
+                "resetSettings" => {
+                    let language = Language::from_code(text(data, "resolved")?)
+                        .context("Unsupported language")?;
+                    let profile = Settings::reset_preferences(text(data, "profile")?)?;
+                    w.reset_settings(text(data, "name")?, &profile)?;
+                    self.service.language.set(language);
+                    self.service.update_profile(&profile);
+                    *current = Some(profile.clone());
+                    return Ok(json!({"profile": profile, "catalog": language.json()}));
+                }
                 "saveDisplayName" => {
                     let name = data["displayName"].as_str().unwrap_or_default().trim();
                     ensure!(!name.is_empty(), "Enter your name.");
@@ -448,6 +458,64 @@ mod tests {
         assert_eq!(open_dir(root)?.request("init", json!({}))?, init);
         Ok(())
     }
+    #[test]
+    fn reset_keeps_the_current_queue_and_accounts_after_reopening() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let host = open_dir(directory.path())?;
+        let baseline = host.request("init", json!({}))?;
+        let integrations = host.request("integrationSettings", json!({}))?;
+        host.request("saveDisplayName", json!({"displayName":"Riley"}))?;
+        host.request("setLanguage", json!({"language":"fr"}))?;
+        host.request("setSidebarDancer", json!({"enabled":false}))?;
+        host.request("theme", json!({"preference":"ember","resolved":"ember"}))?;
+        host.request("rememberDevice", json!({"device":"test-01"}))?;
+        for platform in ["discord", "telegram"] {
+            for (field, value) in [
+                ("owner", json!("123")),
+                ("goal_alerts", json!(true)),
+                ("failure_alerts", json!(true)),
+                ("report_minutes", json!(15)),
+            ] {
+                host.request(
+                    "saveIntegrationSetting",
+                    json!({ "platform":platform, "field":field, "value":value }),
+                )?;
+            }
+        }
+        let profile = "confidence=0.45\nthreads=1\n[[queue]]\nbrawler='Bull'\ntrophies=1000";
+        host.request("remember", json!({"name":"Custom","profile":profile}))?;
+        let reset = host.request(
+            "resetSettings",
+            json!({"name":"Custom","profile":profile,"resolved":"ja"}),
+        )?;
+        assert_eq!(host.service.language.get().code(), "ja");
+        assert_eq!(reset["catalog"], host.service.language.get().json());
+        let updated = text(&reset, "profile")?;
+        assert_eq!(host.prefs.lock().profile.as_deref(), Some(updated));
+        assert_eq!(
+            Settings::parse(updated)?,
+            Settings::parse("[[queue]]\nbrawler='Bull'\ntrophies=1000")?
+        );
+        host.close(None, false)?;
+        let host = open_dir(directory.path())?;
+        let init = host.request("init", json!({}))?;
+        for key in ["theme", "sidebarDancer", "language"] {
+            assert_eq!(init[key], baseline[key]);
+        }
+        assert_eq!(init["profile"], updated);
+        assert_eq!(init["name"], "Custom");
+        assert_eq!(init["displayName"], "Riley");
+        assert_eq!(init["device"], "test-01");
+        let saved = host.request("integrationSettings", json!({}))?;
+        for platform in ["discord", "telegram"] {
+            assert_eq!(saved[platform]["owner"], "123");
+            for key in ["goal_alerts", "failure_alerts", "report_minutes"] {
+                assert_eq!(saved[platform][key], integrations[platform][key]);
+            }
+        }
+        Ok(())
+    }
+
     #[test]
     fn invalid_changes_are_rejected_without_overwriting_data() -> Result<()> {
         let directory = tempfile::tempdir()?;

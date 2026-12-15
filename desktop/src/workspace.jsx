@@ -1,7 +1,8 @@
 import React from "react";
 import { stringify } from "smol-toml";
-import { Check, ChevronLeft, ChevronRight, Import, UserRound } from "lucide-react";
+import { Check, ChevronLeft, ChevronRight, Import, RotateCcw, UserRound } from "lucide-react";
 import { Button } from "../ui/Button";
+import { Dialog } from "../ui/Dialog";
 import { SearchField } from "../ui/SearchField";
 import { Dropdown } from "./dropdown";
 import { Checkbox } from "../ui/Checkbox";
@@ -29,6 +30,7 @@ const gamePackages = [
   ["com.supercell.brawlstars", "Brawl Stars"],
   ["bsd.suitcase.release", "Brawl Stars (BSD)"],
 ];
+const defaultTrophyRegion = [0.36, 0.1, 0.64, 0.33];
 
 const providers = [
   ["auto", msg("Automatic")],
@@ -39,6 +41,44 @@ const providers = [
   ["rocm", "ROCm"],
   ["migraphx", "MIGraphX"],
 ];
+
+export function ResetSettings({ disabled, onReset }) {
+  const [confirm, setConfirm] = React.useState(false);
+  const [done, setDone] = React.useState(false);
+  const cancel = React.useRef(null);
+  const trigger = React.useRef(null);
+  React.useEffect(() => {
+    if (!done) return;
+    const timer = setTimeout(() => setDone(false), 2400);
+    return () => clearTimeout(timer);
+  }, [done]);
+
+  async function reset() {
+    setConfirm(false);
+    if (await onReset()) setDone(true);
+  }
+
+  return (
+    <>
+      <Button ref={trigger} variant="outline" disabled={disabled} onClick={() => setConfirm(true)}>
+        {done ? <Check /> : <RotateCcw />}
+        <span aria-live="polite">{done ? t("Settings reset") : t("Reset settings")}</span>
+      </Button>
+      {confirm && (
+        <Dialog title={t("Reset settings?")} className="confirm-dialog" initialFocus={cancel}
+          finalFocus={trigger} onClose={() => setConfirm(false)}>
+          <p>{t("Restore the default appearance, performance, controls, calibration and alerts.")}</p>
+          <p>{t("Your name, accounts, saved keys, queue, playstyles and history will stay intact.")}</p>
+          <p>{t("Running sessions and bots keep their settings until restarted.")}</p>
+          <div className="tools">
+            <Button ref={cancel} variant="outline" onClick={() => setConfirm(false)}>{t("Cancel")}</Button>
+            <Button variant="destructive" disabled={disabled} onClick={reset}>{t("Reset settings")}</Button>
+          </div>
+        </Dialog>
+      )}
+    </>
+  );
+}
 
 export function SettingsContent({ children }) {
   const [viewport, edges] = useScrollEdges();
@@ -138,6 +178,7 @@ export function SettingsPanel({
     );
 
   const gamePackage = doc.package ?? gamePackages[0][0];
+  const bounds = doc.trophy_region ?? defaultTrophyRegion;
   const packages = gamePackages.some(([id]) => id === gamePackage)
     ? gamePackages : [...gamePackages, [gamePackage, gamePackage]];
 
@@ -344,7 +385,6 @@ export function SettingsPanel({
             <div className="fields">
               {[t("Left"), t("Top"), t("Right"), t("Bottom")].map(
                 (label, index, labels) => {
-                  const bounds = doc.trophy_region ?? [0.36, 0.1, 0.64, 0.33];
                   const isStart = index < 2;
                   const opposite = isStart ? index + 2 : index - 2;
                   return (
@@ -377,6 +417,14 @@ export function SettingsPanel({
                 },
               )}
             </div>
+            {bounds.some((value, i) => value !== defaultTrophyRegion[i]) && (
+              <Button variant="outline" size="sm" disabled={busy} onClick={() => {
+                const { trophy_region, ...profile } = doc;
+                setProfile(stringify(profile));
+              }}>
+                <RotateCcw /> {t("Use default region")}
+              </Button>
+            )}
           </fieldset>
         </section>
       </div>

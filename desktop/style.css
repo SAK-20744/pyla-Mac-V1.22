@@ -934,11 +934,14 @@ main > header {
   margin: 4px 0 0;
   color: var(--muted-foreground);
 }
-.queue-confirm {
+.confirm-dialog {
   width: min(420px, calc(100vw - 48px));
   padding: 18px;
 }
-.queue-confirm .tools {
+.confirm-dialog p + p {
+  margin-top: 10px;
+}
+.confirm-dialog .tools {
   justify-content: flex-end;
   margin-top: 16px;
 }
@@ -1263,9 +1266,12 @@ input::-webkit-search-cancel-button {
   padding-inline: 0;
   padding-bottom: 0;
 }
-.page.settings-page > h1,
+.page.settings-page > header,
 .settings-tabs {
   margin-inline: var(--workspace-inset);
+}
+.settings-page > header {
+  margin-bottom: 12px;
 }
 .settings-content {
   --overflow-depth: 12px;
@@ -1490,6 +1496,9 @@ input::-webkit-search-cancel-button {
 }
 .trophy-region legend {
   font-weight: 600;
+}
+.trophy-region > button {
+  margin-top: 12px;
 }
 .device-settings .session-settings .fields {
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr));

@@ -68,6 +68,27 @@ async (session) => {
     await navigate("Settings");
     byName(".settings-tabs button", "Device & performance").click();
     await until(() => byName("button", "Calibrate touch controls"), "Missing calibration command");
+    const inference = '[aria-label="Inference device"]';
+    const capture = '[aria-label="Capture"]';
+    if (size === "normal") {
+      check(find(inference).textContent.trim() === "Automatic", "Inference device did not reset");
+      check(find(capture).textContent.trim() === "Automatic", "Capture method did not reset");
+      await choose(inference, "CPU");
+      await choose(capture, "PNG snapshots");
+    } else {
+      check(find(inference).textContent.trim() === "CPU", "Inference device not restored");
+      check(find(capture).textContent.trim() === "PNG snapshots", "Capture method not restored");
+    }
+    const region = () => find(".trophy-region input");
+    const restore = () => byName(".trophy-region button", "Use default region");
+    check(region().value === "36" && !restore(), "Unexpected default counter region");
+    region().focus();
+    fill(region(), "40");
+    region().blur();
+    await until(restore, "Cannot restore the trophy counter region");
+    restore().click();
+    await until(() => !restore() && region().value === "36", "Trophy counter region did not reset");
+    check(!(await api("init")).profile.includes("trophy_region"), "Custom region was persisted after reset");
     const advanced = byName("button", "Advanced performance");
     advanced.click();
     const game = '[aria-label="Game app"]';
@@ -147,6 +168,27 @@ async (session) => {
     if (firstRun) check(document.documentElement.lang === initial, "System language not restored");
     await change("english", "English", "en");
     fill(name, "Alex");
+    if (firstRun) {
+      const palette = () => document.documentElement.dataset.palette;
+      const confirm = () => byName(".confirm-dialog button", "Reset settings");
+      const reset = () => byName(".settings-page header button", "Reset settings").click();
+      find('.theme-choice[data-theme="ember"] input').click();
+      await until(() => palette() === "ember", "Test theme not selected");
+      reset();
+      await until(() => confirm() && document.activeElement === byName(".confirm-dialog button", "Cancel"), "Reset did not focus Cancel");
+      document.activeElement.click();
+      await until(() => !confirm(), "Could not cancel reset");
+      check((await api("init")).theme === "ember", "Cancel reset the theme");
+      reset();
+      await until(confirm, "Cannot reopen reset confirmation");
+      confirm().click();
+      await until(() => !find(".confirm-dialog") && palette() === "dark" && !trigger()?.disabled, "Settings did not reset");
+      const defaults = await api("init");
+      check(defaults.theme === "dark" && defaults.sidebarDancer && !defaults.language, "Default preferences not saved");
+      check(defaults.displayName === "Alex" && find("#display-name").value === "Alex", "Reset removed the display name");
+      check(document.documentElement.lang === initial, "Reset did not restore the system language");
+      await change("english", "English", "en");
+    }
   };
   const checkSession = async (navigate, api) => {
     await navigate("Debug");

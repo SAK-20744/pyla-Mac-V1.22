@@ -532,6 +532,13 @@
     "Set a target": "Ziel festlegen",
     "Remove queue entry {position}: {brawler}": "Eintrag {position} entfernen: {brawler}",
     "Choose a brawler to build the queue.": "Wähle den ersten Brawler für die Warteschlange aus.",
+    "Use default region": "Standardbereich verwenden",
+    "Reset settings": "Einstellungen zurücksetzen",
+    "Settings reset": "Einstellungen zurückgesetzt",
+    "Reset settings?": "Einstellungen zurücksetzen?",
+    "Restore the default appearance, performance, controls, calibration and alerts.": "Darstellung, Leistung, Steuerung, Kalibrierung und Benachrichtigungen werden auf die Standardwerte zurückgesetzt.",
+    "Your name, accounts, saved keys, queue, playstyles and history will stay intact.": "Dein Name, deine Konten, gespeicherte Schlüssel, Warteschlange, Spielstile und Verlauf bleiben erhalten.",
+    "Running sessions and bots keep their settings until restarted.": "Laufende Sitzungen und Bots übernehmen die Änderungen beim nächsten Start.",
     "Clear queue?": "Warteschlange leeren?",
     "This removes all {count} entries from the current profile.": {
       "one": "Aus dem aktuellen Profil wird {count} Eintrag entfernt.",
@@ -813,6 +820,7 @@
     "Power cube": "Powerwürfel",
     "Box": "Kiste",
     "Another window is saving this workspace. Try again.": "Ein anderes Fenster speichert den Arbeitsbereich. Versuche es erneut.",
+    "The profile changed in another window. Reopen Alyp before resetting settings.": "Das Profil wurde in einem anderen Fenster geändert. Öffne Alyp erneut, bevor du die Einstellungen zurücksetzt.",
     "Alyp cannot write to the workspace folder.": "Alyp kann nicht in den Arbeitsordner schreiben.",
     "There is not enough disk space to save the workspace.": "Zu wenig Speicherplatz für den Arbeitsbereich."
   },
