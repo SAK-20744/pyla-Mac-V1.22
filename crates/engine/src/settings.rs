@@ -261,7 +261,7 @@ impl Default for Settings {
             game_mode: "auto".into(),
             pyla_options: BTreeMap::new(),
             pyla_styles: BTreeMap::new(),
-            projectile_dodge: false,
+            projectile_dodge: true,
             read_badges: true,
             camera_tracking: true,
             aim_delay_ms: 0,

@@ -216,7 +216,7 @@ export function SettingsPanel({
           {[
             ["camera_tracking", "Compensate for camera movement", true],
             ["read_badges", "Read health bars and Showdown ammo", true],
-            ["projectile_dodge", "Experimental red projectile tracking and dodging", false],
+            ["projectile_dodge", "Track and dodge incoming red projectiles", true],
           ].map(([key, label, fallback]) => (
             <label key={key} className="checkbox-label">
               <Checkbox checked={doc[key] ?? fallback} onCheckedChange={value => update(key, value)} />

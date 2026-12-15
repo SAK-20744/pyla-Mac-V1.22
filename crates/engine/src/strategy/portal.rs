@@ -96,7 +96,13 @@ pub(super) fn shortcut(scene: &Scene, frame: &Frame, grid: &Grid, walk: &Path) -
     for (entry, exit) in [(a, b), (b, a)] {
         let approach = planner.find(walk[0], Route::Nearest(vec![entry]));
         let onward = planner.find(exit, Route::Nearest(vec![*walk.last()?]));
-        if approach.is_empty() || onward.is_empty() {
+        if approach.last() != Some(&entry)
+            || onward.last() != walk.last()
+            || approach
+                .iter()
+                .chain(onward.iter())
+                .any(|&p| grid.gas_distance(p) <= gas::MARGIN || grid.cost(p) > 5.)
+        {
             continue;
         }
         // Estimated activation time and a margin for uncertain timing, in cells.

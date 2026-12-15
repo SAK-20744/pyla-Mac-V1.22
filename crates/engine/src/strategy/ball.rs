@@ -20,10 +20,18 @@ fn detect(frame: &Frame, player_y: f64) -> Option<Mouth> {
     let px = |n: usize| (n * h + 180) / 360;
     // Each search row spans two pixels. The mouth is ten pixels below it.
     let bottom = (player_y * 180. - 5.).ceil() as usize;
-    for row in (10..bottom.min(88)).rev() {
+    for row in (10..bottom.min(120)).rev() {
         let y = px(row * 2);
-        for shift in [8, 6, 10, 4, 12, 2, 14, 0, 16] {
-            let x = w / 2 + px(shift) - px(8);
+        for delta in [
+            0isize, -2, 2, -4, 4, -6, 6, -8, 8, -12, 12, -16, 16, -20, 20, -24, 24, -28, 28, -32,
+            32, -36, 36, -40, 40, -44, 44, -48, 48,
+        ] {
+            let offset = px(delta.unsigned_abs());
+            let x = if delta < 0 {
+                w / 2 - offset
+            } else {
+                w / 2 + offset
+            };
             let sample = |dx: usize, sy: usize| {
                 let i = 3 * (x + px(dx) - px(18));
                 let line = frame.row(sy);
@@ -48,7 +56,7 @@ fn detect(frame: &Frame, player_y: f64) -> Option<Mouth> {
                     }
                 }
             }
-            if red >= 6 && light + red >= 12 + shift.abs_diff(8).div_ceil(4) {
+            if red >= 6 && light + red >= 12 + delta.unsigned_abs().div_ceil(4).min(3) {
                 return Some(Mouth {
                     center: [x as f64 / w as f64, (y + px(10)) as f64 / h as f64],
                     width: 0.15 * h as f64 / w as f64,
@@ -84,7 +92,7 @@ pub(super) enum Play {
 fn choose(scene: &Scene, mouth: Mouth, healthy: bool) -> Play {
     let [x, y] = mouth.center;
     let mut carry = None;
-    for side in [0., -0.32, 0.32] {
+    for side in [0., -0.32, 0.32, -0.43, 0.43] {
         let p = [x + mouth.width * side, y];
         if !open(scene, p) {
             continue;
