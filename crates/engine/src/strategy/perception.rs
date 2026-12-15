@@ -147,6 +147,8 @@ pub(super) fn badge(f: &Frame, [px, py]: Point, label: &str) -> Option<(f64, Opt
     // Resampling blends the borders with neighboring pixels.
     let edge = (f.h / 350).max(1);
     let mut prev = None;
+    let mut candidate: Option<(f64, Option<u8>)> = None;
+    let mut last_row: Option<usize> = None;
     for row in y.saturating_sub((0.22 * h) as usize)..y.saturating_sub((0.06 * h) as usize).min(f.h)
     {
         let line = f.row(row);
@@ -176,9 +178,16 @@ pub(super) fn badge(f: &Frame, [px, py]: Point, label: &str) -> Option<(f64, Opt
                 break;
             }
         }
-        if let (Some(a), Some((b, left, width))) = (prev, read)
+        if let (Some((a, start)), Some((b, left, width))) = (prev, read)
+            && usize::abs_diff(start, left) <= edge
             && f64::abs(a - b) < 0.05
         {
+            // Separate bars in the same search window cannot safely be
+            // assigned to a single actor. Ignore the ambiguous observation.
+            if last_row.is_some_and(|r| row > r + edge + 1) {
+                return None;
+            }
+            last_row = Some(row);
             let ammo = if label == "player" {
                 (width / 10..=width / 4)
                     .filter_map(|dy| slots(f, row + dy, left, width))
@@ -193,11 +202,18 @@ pub(super) fn badge(f: &Frame, [px, py]: Point, label: &str) -> Option<(f64, Opt
             } else {
                 None
             };
-            return Some((b, ammo));
+            if let Some((hp, ready)) = candidate {
+                if f64::abs(hp - b) > 0.08 {
+                    return None;
+                }
+                candidate = Some((hp, ready.or(ammo)));
+            } else {
+                candidate = Some((b, ammo));
+            }
         }
-        prev = read.map(|v| v.0);
+        prev = read.map(|v| (v.0, v.1));
     }
-    None
+    candidate
 }
 
 // Orange ready slots and dark blue unused slots under the local HP strip.
@@ -376,14 +392,19 @@ impl Perception {
             let mut next = planned.map_or(0., |d| d[0] * dir[0] + d[1] * dir[1]);
             for other in self.shots.iter().filter(|s| s.confirmed()) {
                 let point = [other.pos[0] / scene.ratio, other.pos[1]];
-                let travel = soonest.min(0.35);
-                let miss = norm(delta(
-                    [to[0] * scene.ratio, to[1]],
-                    [
-                        other.pos[0] + travel * other.velocity[0],
-                        other.pos[1] + travel * other.velocity[1],
-                    ],
-                ));
+                // Compare the complete paths, including crossings before
+                // either body reaches its endpoint.
+                let mover = super::motion::Body {
+                    position: here,
+                    velocity: dir.map(|v| v * 0.24),
+                    radius: 0.,
+                };
+                let projectile = super::motion::Body {
+                    position: other.pos,
+                    velocity: other.velocity,
+                    radius: 0.,
+                };
+                let miss = mover.minimum_clearance(projectile, 0.36);
                 if miss < 0.09 && scene.mask.clear(point, to, false) {
                     next -= (0.09 - miss) * 35.;
                 }
@@ -405,6 +426,18 @@ impl Track {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn stacked_bars_are_unknown() {
+        let mut data = vec![0; 640 * 360 * 3];
+        for y in [120, 121, 140, 141] {
+            for x in 300..311 {
+                let i = 3 * (y * 640 + x);
+                data[i..i + 3].copy_from_slice(&[230, 180, 0]);
+            }
+        }
+        let frame = Frame::bgr(640, 360, data).unwrap();
+        assert_eq!(badge(&frame, [320. / 360., 0.5], "teammate"), None);
+    }
     #[test]
     fn absent_player_badge_does_not_imply_empty_ammo() {
         let blank = Frame::bgr(640, 360, vec![0; 640 * 360 * 3]).unwrap();

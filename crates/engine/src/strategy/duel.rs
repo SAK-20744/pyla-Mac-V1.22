@@ -10,6 +10,8 @@ pub(super) struct Duel {
     last: Option<(u64, f64, u8, f64)>,
     pending: Option<(f64, f64)>,
     damage: Option<f64>,
+    incoming: Option<(u64, f64, f64)>,
+    recent_hit: Option<(f64, f64)>,
 }
 
 #[derive(Default, Debug, PartialEq)]
@@ -60,6 +62,34 @@ impl Duel {
         Outlook::Unknown
     }
 
+    fn risk(&mut self, id: u64, now: f64, hp: Option<f64>, outlook: Outlook) -> Outlook {
+        let Some(hp) = hp else {
+            self.incoming = None;
+            self.recent_hit = None;
+            return outlook;
+        };
+        if let Some((previous, at, old_hp)) = self.incoming.replace((id, now, hp))
+            && previous == id
+            && (0.0..=0.25).contains(&(now - at))
+        {
+            let loss = old_hp - hp;
+            if (0.06..=0.65).contains(&loss) {
+                self.recent_hit = Some((now, loss));
+            }
+        } else {
+            self.recent_hit = None;
+        }
+        if outlook != Outlook::Finish
+            && self
+                .recent_hit
+                .is_some_and(|(at, loss)| now - at < 0.85 && hp <= loss * 1.25)
+        {
+            Outlook::Withdraw
+        } else {
+            outlook
+        }
+    }
+
     pub fn assess(&mut self, scene: &Scene, t: &Tick, senses: &Perception) -> Outlook {
         let visible = &senses.enemies;
         if let [foe] = visible.as_slice()
@@ -74,13 +104,14 @@ impl Duel {
             if distance <= t.entry.reach
                 && (t.entry.lob || scene.mask.clear(scene.player.point, p, false))
             {
-                return self.observe(
+                let outlook = self.observe(
                     foe.id,
                     t.captured_at,
                     ammo,
                     hp,
                     distance / t.entry.projectile_speed,
                 );
+                return self.risk(foe.id, t.captured_at, senses.health, outlook);
             }
         }
         *self = Self::default();
@@ -91,6 +122,23 @@ impl Duel {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn recent_incoming_damage_is_local_to_one_trade() {
+        let mut d = Duel::default();
+        assert_eq!(
+            d.risk(1, 1., Some(0.84), Outlook::Unknown),
+            Outlook::Unknown
+        );
+        assert_eq!(
+            d.risk(1, 1.1, Some(0.45), Outlook::Unknown),
+            Outlook::Withdraw
+        );
+        assert_eq!(d.risk(1, 1.2, Some(0.45), Outlook::Finish), Outlook::Finish);
+        assert_eq!(
+            d.risk(2, 1.3, Some(0.45), Outlook::Unknown),
+            Outlook::Unknown
+        );
+    }
     #[test]
     fn observed_loss_requires_a_round_and_same_enemy() {
         let mut d = Duel::default();

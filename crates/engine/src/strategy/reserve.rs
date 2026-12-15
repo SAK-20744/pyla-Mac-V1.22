@@ -27,7 +27,10 @@ impl Reserve {
         }
         if ammo == Some(0) && hp.is_some_and(|v| v < 0.9) {
             self.empty.get_or_insert(now);
-        } else if ammo == Some(3) || self.empty.is_some_and(|t| now - t > 5.) {
+        } else if ammo == Some(3)
+            || hp.is_some_and(|v| v >= 0.9 && ammo.is_some_and(|n| n > 0))
+            || self.empty.is_some_and(|t| now - t > 5.)
+        {
             self.empty = None;
         }
         self.healing || self.empty.is_some_and(|t| now - t <= 5.)
@@ -63,6 +66,12 @@ pub(super) fn urgent(scene: &Scene, tick: &Tick, target: &Detection) -> bool {
 mod tests {
     use super::*;
 
+    #[test]
+    fn recovered_player_can_use_a_partial_reload() {
+        let mut r = Reserve::default();
+        assert!(r.update(1., Some(0.42), Some(0)));
+        assert!(!r.update(1.2, Some(0.96), Some(2)));
+    }
     #[test]
     fn no_single_round_spam_or_permanent_lock_after_losing_the_hud() {
         let mut state = Reserve::default();

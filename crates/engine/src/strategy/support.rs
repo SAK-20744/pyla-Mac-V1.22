@@ -104,7 +104,12 @@ pub(super) fn shot(
                 .iter()
                 .find(|a| a.hits >= 2 && a.pos == [ally.point[0] * scene.ratio, ally.point[1]])
                 && let Some(lead) = super::targets::intercept(
-                    offset,
+                    {
+                        let age = ((t.now - t.captured_at).max(0.)
+                            + t.settings.aim_delay_ms as f64 / 1000.)
+                            .min(0.2);
+                        std::array::from_fn(|i| offset[i] + age * track.velocity[i])
+                    },
                     track.velocity,
                     t.entry.projectile_speed,
                     reach,
@@ -144,6 +149,22 @@ pub(super) fn shot(
     best
 }
 
+fn deployable(scene: &Scene, p: Point) -> bool {
+    let mask = scene.mask;
+    let radius = (mask.h / 55).max(1);
+    let x = (p[0] * mask.w as f64) as usize;
+    let y = (p[1] * mask.h as f64) as usize;
+    x >= radius
+        && y >= radius
+        && x + radius < mask.w
+        && y + radius < mask.h
+        && [y - radius, y, y + radius].into_iter().all(|j| {
+            [x - radius, x, x + radius]
+                .into_iter()
+                .all(|i| matches!(mask.at(i, j), 0 | 2 | 10))
+        })
+}
+
 fn placement(scene: &Scene, t: &Tick, team: &[Ally], own: Option<f64>) -> Option<Point> {
     let range = t.entry.super_reach;
     let from = scene.player.point;
@@ -167,11 +188,7 @@ fn placement(scene: &Scene, t: &Tick, team: &[Ally], own: Option<f64>) -> Option
                 {
                     continue;
                 }
-                let id = scene.mask.at(
-                    (p[0] * scene.mask.w as f64) as usize,
-                    (p[1] * scene.mask.h as f64) as usize,
-                );
-                if !matches!(id, 0 | 2 | 10) {
+                if !deployable(scene, p) {
                     continue;
                 }
                 let mut value = if d <= 0.14 {
@@ -240,7 +257,15 @@ pub(crate) fn support_super(t: &Tick) -> Option<Point> {
                 && scene.distance(a.point) <= range
                 && scene.mask.super_clear(scene.player.point, a.point, t.entry)
         })
-        .min_by(|a, b| a.hp.total_cmp(&b.hp));
+        .min_by(|a, b| {
+            let priority = |a: &Ally| a.hp - if a.pressured { 0.15 } else { 0. };
+            priority(a).total_cmp(&priority(b))
+        });
+    if own.is_some_and(|hp| hp < 0.22 && threatened(&scene, scene.player.point))
+        && target.is_none_or(|a| a.hp > 0.25)
+    {
+        return Some([0., 0.]);
+    }
     if let Some(ally) = target {
         let offset = scene.offset(ally.point);
         if byron {
@@ -259,6 +284,32 @@ mod tests {
         settings::Settings,
         vision::{Detection, Terrain},
     };
+    #[test]
+    fn placement_needs_room_at_every_edge() {
+        let actor = Detection {
+            point: [0.5, 0.5],
+            score: 1.,
+            label: "player",
+            bounds: [0.; 4],
+        };
+        let mut data = vec![0; 10000];
+        data[50 * 100 + 51] = 12;
+        let mask = Terrain {
+            w: 100,
+            h: 100,
+            data: data.into(),
+        };
+        let scene = Scene {
+            objects: &[],
+            player: &actor,
+            mask: &mask,
+            ratio: 1.,
+        };
+        assert!(!deployable(&scene, [0.5, 0.5]));
+        assert!(deployable(&scene, [0.45, 0.5]));
+        assert!(!deployable(&scene, [0., 0.5]));
+    }
+
     #[test]
     fn support_without_enemy_and_no_deployment_inside_hazards() {
         let mut settings = Settings::default();

@@ -26,7 +26,7 @@ impl Body {
 
     // Minimize squared separation over the closed interval. This also catches
     // brief crossings between the Python simulator's sample times.
-    fn minimum_clearance(self, other: Self, duration: f64) -> f64 {
+    pub(super) fn minimum_clearance(self, other: Self, duration: f64) -> f64 {
         let [x, y] = self.position;
         let [vx, vy] = self.velocity;
         let dx = x - other.position[0];
