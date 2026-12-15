@@ -105,6 +105,8 @@ fn reference_strategy() -> anyhow::Result<()> {
         let settings = Settings {
             // The reference vectors capture the original eight-way controller.
             smooth_movement: false,
+            // These recordings predate dodge and its camera-compensated aim.
+            projectile_dodge: false,
             custom_priorities: priorities,
             ..Default::default()
         };
@@ -123,6 +125,7 @@ fn reference_strategy() -> anyhow::Result<()> {
         let continuous = smooth.decide(&Tick {
             settings: &Settings {
                 smooth_movement: true,
+                projectile_dodge: Settings::default().projectile_dodge,
                 ..settings.clone()
             },
             ..tick
