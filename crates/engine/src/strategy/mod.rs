@@ -1,4 +1,5 @@
 mod ball;
+mod bushes;
 mod damage;
 mod gas;
 mod grid;
@@ -581,7 +582,12 @@ impl Strategy {
             || tick.entry.style.starts_with("pyla:")
             || tick.settings.projectile_dodge
             || tick.settings.aim_delay_ms > 0;
-        if enhanced && !holding {
+        let remember = !tick.entry.brawler.is_empty()
+            && !tick.entry.style.starts_with("pyla:")
+            && (!self.senses.enemies.is_empty()
+                || self.senses.bushes.active()
+                || objects.iter().any(|o| o.label == "enemy"));
+        if (enhanced || remember) && !holding {
             self.senses.update(tick, &scene);
         } else {
             self.senses = Default::default();
@@ -610,7 +616,7 @@ impl Strategy {
             && matches!(tick.entry.style.as_str(), "balanced" | "support");
         let mut health = None;
         let recovering = if conserve {
-            let (hp, ammo) = if enhanced {
+            let (hp, ammo) = if enhanced || remember {
                 (self.senses.health, self.senses.ammo)
             } else {
                 let player = [pos[0] * ratio, pos[1]];
@@ -678,6 +684,12 @@ impl Strategy {
             {
                 targets.threats.push(enemy.point);
             }
+        }
+        let visible_threat = !targets.threats.is_empty();
+        if remember && !holding {
+            targets
+                .threats
+                .extend(self.senses.bushes.nearby(&scene, stamp));
         }
         let previous_cube = self.cube.take();
         self.target = targets.selected.map(|o| (*o, stamp));
@@ -815,6 +827,9 @@ impl Strategy {
             holding,
             objective.as_ref(),
         );
+        if retreat && !visible_threat {
+            dest.1 = "Avoiding last known bush position";
+        }
         if let Some(p) = peek_at
             && matches!(dest.1, "Closing distance" | "Guarding position")
         {

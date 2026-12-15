@@ -7,6 +7,7 @@ pub(super) struct Perception {
     last: Option<(Frame, f64)>,
     pub camera: Point,
     pub enemies: Vec<Track>,
+    pub bushes: super::bushes::Memory,
     pub shots: Vec<Track>,
     next: u64,
     pub health: Option<f64>,
@@ -279,7 +280,7 @@ impl Perception {
             *v += d
         }
         let player = [scene.player.point[0] * scene.ratio, scene.player.point[1]];
-        self.enemies = associate(
+        let enemies = associate(
             &self.enemies,
             scene
                 .objects
@@ -291,6 +292,9 @@ impl Perception {
             dt,
             false,
         );
+        self.bushes
+            .update(scene, &self.enemies, &enemies, pan, dt, stamp);
+        self.enemies = enemies;
         (self.health, self.ammo) = if tick.settings.read_badges {
             player_readings(f, player)
         } else {

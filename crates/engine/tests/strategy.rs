@@ -670,3 +670,49 @@ fn falling_health_after_a_fight_overrides_stationary_recovery() -> anyhow::Resul
     assert_eq!(game.tick(2.1, &[])?.reason, "Recovering health");
     Ok(())
 }
+
+#[test]
+fn remember_bush_entry_without_shooting_at_a_missing_enemy() -> anyhow::Result<()> {
+    let mut game = Duo::new()?;
+    for row in Arc::make_mut(&mut game.terrain.data).chunks_mut(256) {
+        row[149..160].fill(2);
+    }
+    game.tick(1., &[("enemy", 0.56)])?;
+    game.tick(1.1, &[("enemy", 0.58)])?;
+    let hidden = game.tick(1.2, &[])?;
+    assert_eq!(hidden.reason, "Avoiding last known bush position");
+    assert!(hidden.aim.is_none());
+    assert!(hidden.direction.unwrap()[0] < 0.);
+    for n in 1..=16 {
+        let d = game.tick(1.2 + f64::from(n) * 0.1, &[])?;
+        if n == 16 {
+            assert_ne!(d.reason, hidden.reason);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn open_ground_and_reappearing_enemies_leave_no_bush_threat() -> anyhow::Result<()> {
+    let mut game = Duo::new()?;
+    let enemy = [("enemy", 0.59)];
+    game.tick(1., &enemy)?;
+    game.tick(1.1, &enemy)?;
+    assert_ne!(
+        game.tick(1.2, &[])?.reason,
+        "Avoiding last known bush position"
+    );
+    Arc::make_mut(&mut game.terrain.data).fill(2);
+    game.tick(1.3, &enemy)?;
+    game.tick(1.4, &enemy)?;
+    assert_eq!(
+        game.tick(1.5, &[])?.reason,
+        "Avoiding last known bush position"
+    );
+    game.tick(1.6, &enemy)?;
+    assert_ne!(
+        game.tick(1.7, &[])?.reason,
+        "Avoiding last known bush position"
+    );
+    Ok(())
+}

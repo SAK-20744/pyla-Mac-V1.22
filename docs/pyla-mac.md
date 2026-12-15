@@ -236,3 +236,7 @@ These are local validation steps. A packaged application passing startup tests d
 Check the status after a fight near a damaging area. “Leaving damage zone” should take priority over standing still to heal or collecting a cube. With smooth movement enabled, “Waiting outside damage zone” means the next steps would enter marked damage. Gas escape still takes priority.
 
 The model supplies a generic damage mask. It has no dedicated Ziggy Super class. In Balanced or Support Showdown with badge reading enabled, a health drop of at least six percentage points within 650 ms without a visible foe also triggers a short move. This fallback can react to an unseen attacker and cannot identify the edge of an unmarked effect. Confirm behavior on a local recording before relying on it.
+
+### Bush memory
+
+With a named brawler and a native playstyle, watch a nearby opponent enter a bush after at least two tracked frames. Look for “Avoiding last known bush position” when there is a clear lane to the hiding spot. The engine treats the spot as a nearby threat for up to 1.5 seconds. It uses camera tracking when enabled and clears the memory when cover disappears, a nearby opponent reappears, or tracking resets. The stored position cannot trigger a shot. Check a disappearance in open ground as a control. Ball carriers and custom Pyla scripts retain their own movement logic.
