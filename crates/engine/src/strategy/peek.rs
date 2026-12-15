@@ -7,7 +7,7 @@ fn margin(age: f64) -> f64 {
     0.009 + age.clamp(0., 0.125) * 0.12
 }
 
-fn lane(scene: &Scene, from: Point, to: Point, radius: f64) -> bool {
+pub(super) fn lane(scene: &Scene, from: Point, to: Point, radius: f64) -> bool {
     let ratio = scene.ratio;
     let Some([x, y]) = unit(super::relative(to, from, ratio)) else {
         return false;
@@ -53,6 +53,8 @@ pub(super) fn check(
     let Some([x, y]) = unit(scene.offset(target)) else {
         return (None, None);
     };
+    let mut best = None;
+    let mut cost = f64::INFINITY;
     for offset in [0.035, -0.035, 0.065, -0.065, 0.095, -0.095] {
         let p = [from[0] - y * offset / scene.ratio, from[1] + x * offset];
         if p.iter().all(|v| (0.0..1.0).contains(v))
@@ -61,10 +63,27 @@ pub(super) fn check(
             && scene.mask.clear(from, p, true)
             && lane(scene, p, target, radius)
         {
-            return (None, Some(p));
+            let mut risk = offset.abs();
+            for other in scene
+                .objects
+                .iter()
+                .filter(|o| o.label == "enemy" && o.point != target)
+            {
+                let dist = norm(super::relative(other.point, p, scene.ratio));
+                if dist < 0.55 && scene.mask.clear(other.point, p, false) {
+                    risk += 0.55 - dist;
+                }
+            }
+            if risk < cost {
+                cost = risk;
+                best = Some(p);
+            }
+            if cost <= 0.035 {
+                break;
+            }
         }
     }
-    (None, None)
+    (None, best)
 }
 
 #[cfg(test)]

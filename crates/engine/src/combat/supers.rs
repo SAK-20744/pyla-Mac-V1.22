@@ -70,6 +70,16 @@ impl Supers {
     }
 
     pub fn aim(&self, t: &Tick) -> Option<Point> {
+        if t.settings.read_badges
+            && ["Poco", "Gus", "Doug", "Pam", "Wendy", "Byron"]
+                .iter()
+                .any(|n| self.name.trim().eq_ignore_ascii_case(n))
+        {
+            let aim = crate::strategy::support_super(t);
+            if aim.is_some() || !self.name.trim().eq_ignore_ascii_case("Byron") {
+                return aim;
+            }
+        }
         let offset = super_offset(t.objects, t.terrain?, t.frame.ratio(), t.entry, t.showdown)?;
         let range = t.entry.super_reach;
         let distance = offset[0].hypot(offset[1]);

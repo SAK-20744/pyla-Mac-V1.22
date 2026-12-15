@@ -1,0 +1,277 @@
+// Local observations only. Never assign health to a directional HUD arrow.
+use super::{Point, Scene, Tick, norm, perception::badge, player, relative, unit};
+
+#[derive(Clone, Copy)]
+struct Ally {
+    point: Point,
+    hp: f64,
+    ammo: Option<u8>,
+    pressured: bool,
+}
+
+fn threatened(scene: &Scene, point: Point) -> bool {
+    scene.objects.iter().any(|o| {
+        o.label == "enemy"
+            && norm(relative(o.point, point, scene.ratio)) < 0.47
+            && scene.mask.clear(o.point, point, false)
+    })
+}
+
+fn allies(scene: &Scene, t: &Tick) -> Vec<Ally> {
+    let mut result = Vec::new();
+    for o in scene
+        .objects
+        .iter()
+        .filter(|o| o.label == "teammate" && o.score >= 0.55)
+    {
+        let d = scene.distance(o.point);
+        if !(0.035..=0.75).contains(&d)
+            || result
+                .iter()
+                .any(|a: &Ally| norm(relative(o.point, a.point, scene.ratio)) < 0.04)
+        {
+            continue;
+        }
+        let [x, y] = o.point;
+        if let Some((hp, ammo)) = badge(t.frame, [x * scene.ratio, y], "teammate") {
+            result.push(Ally {
+                point: o.point,
+                hp,
+                ammo,
+                pressured: threatened(scene, o.point),
+            });
+        }
+    }
+    result
+}
+
+pub(super) fn covered(scene: &Scene, t: &Tick) -> bool {
+    allies(scene, t).iter().any(|a| {
+        a.hp >= 0.7
+            && a.ammo.is_some_and(|n| n >= 2)
+            && a.pressured
+            && scene.distance(a.point) < 0.46
+    })
+}
+
+pub(super) fn shot(
+    scene: &Scene,
+    t: &Tick,
+    recovering: bool,
+    enemy: Option<Point>,
+    ammo: Option<u8>,
+) -> Option<Point> {
+    let name = t.entry.brawler.trim();
+    if !["Byron", "Poco", "Wendy", "Berry", "Doug"]
+        .iter()
+        .any(|n| name.eq_ignore_ascii_case(n))
+        || ammo == Some(0)
+    {
+        return None;
+    }
+    let shield = name.eq_ignore_ascii_case("Wendy");
+    let lob = name.eq_ignore_ascii_case("Berry");
+    let reach = t.entry.reach;
+    if enemy.is_some_and(|[x, y]| {
+        scene.distance([x, y]) < 0.14
+            || badge(t.frame, [x * scene.ratio, y], "enemy").is_some_and(|b| b.0 <= 0.25)
+    }) {
+        return None;
+    }
+    let mut best = None;
+    let mut score = 0.;
+    for ally in allies(scene, t) {
+        let d = scene.distance(ally.point);
+        if d > reach
+            || (shield && !ally.pressured)
+            || ally.hp >= 0.8
+            || ((recovering || ammo == Some(1)) && (ally.hp > 0.32 || !ally.pressured))
+            || (enemy.is_some() && ally.hp > 0.4 && !(ally.pressured && ally.hp < 0.56))
+            || (!t.entry.lob && !super::peek::lane(scene, scene.player.point, ally.point, 0.009))
+        {
+            continue;
+        }
+        let value = 1. - ally.hp + if ally.pressured { 0.18 } else { 0. } - 0.08 * d;
+        if value > score {
+            score = value;
+            let offset = scene.offset(ally.point);
+            best = if lob {
+                Some(offset.map(|v| v / reach))
+            } else {
+                unit(offset)
+            };
+        }
+    }
+    best
+}
+
+fn placement(scene: &Scene, t: &Tick, team: &[Ally], own: Option<f64>) -> Option<Point> {
+    let range = t.entry.super_reach;
+    let from = scene.player.point;
+    let needs = |a: &Ally| a.hp < 0.65 || (a.pressured && a.hp < 0.85);
+    let shield = t.entry.brawler.trim().eq_ignore_ascii_case("Wendy");
+    let under_fire = threatened(scene, from);
+    if shield && !under_fire && !team.iter().any(|a| a.pressured) {
+        return None;
+    }
+    let mut best = None;
+    let mut score = 0.;
+    // Evaluate a small fixed lattice around the player and each injured ally.
+    for center in std::iter::once(from).chain(team.iter().filter(|a| needs(a)).map(|a| a.point)) {
+        for dx in [-0.075, 0., 0.075] {
+            for dy in [-0.075, 0., 0.075] {
+                let p = [center[0] + dx / scene.ratio, center[1] + dy];
+                let d = scene.distance(p);
+                if d > range
+                    || !p.iter().all(|v| (0.01..0.99).contains(v))
+                    || !scene.mask.super_clear(from, p, t.entry)
+                {
+                    continue;
+                }
+                let id = scene.mask.at(
+                    (p[0] * scene.mask.w as f64) as usize,
+                    (p[1] * scene.mask.h as f64) as usize,
+                );
+                if !matches!(id, 0 | 2 | 10) {
+                    continue;
+                }
+                let mut value = if d <= 0.14 {
+                    own.map_or(0., |hp| (0.85 - hp).max(0.) * 2.)
+                } else {
+                    0.
+                };
+                if shield && under_fire && d <= 0.14 {
+                    value += 0.45
+                }
+                for a in team.iter().filter(|a| needs(a)) {
+                    let dist = norm(relative(p, a.point, scene.ratio));
+                    if dist < 0.14 {
+                        value += (1. - a.hp) * (2. - dist * 5.);
+                    }
+                }
+                if value <= 0. {
+                    continue;
+                }
+                for o in scene.objects.iter().filter(|o| o.label == "enemy") {
+                    let dist = norm(relative(p, o.point, scene.ratio));
+                    if dist < 0.58 && scene.mask.clear(o.point, p, false) {
+                        value -= (0.58 - dist) * 0.85;
+                    }
+                }
+                value -= d * 0.1;
+                if value > score {
+                    score = value;
+                    best = Some(scene.offset(p).map(|v| v / range));
+                }
+            }
+        }
+    }
+    best
+}
+
+pub(crate) fn support_super(t: &Tick) -> Option<Point> {
+    let scene = Scene {
+        objects: t.objects,
+        player: player(t.objects)?,
+        mask: t.terrain?,
+        ratio: t.frame.ratio(),
+    };
+    let range = t.entry.super_reach;
+    if range <= 0.
+        || (t.ball
+            && scene
+                .objects
+                .iter()
+                .any(|o| o.label == "ball" && scene.distance(o.point) < 0.065))
+    {
+        return None;
+    }
+    let team = allies(&scene, t);
+    let [x, y] = scene.player.point;
+    let own = badge(t.frame, [x * scene.ratio, y], "player").map(|b| b.0);
+    let name = t.entry.brawler.trim();
+    if name.eq_ignore_ascii_case("Pam") || name.eq_ignore_ascii_case("Wendy") {
+        return placement(&scene, t, &team, own);
+    }
+    let byron = name.eq_ignore_ascii_case("Byron");
+    let target = team
+        .iter()
+        .filter(|a| {
+            a.hp < 0.53
+                && scene.distance(a.point) <= range
+                && scene.mask.super_clear(scene.player.point, a.point, t.entry)
+        })
+        .min_by(|a, b| a.hp.total_cmp(&b.hp));
+    if let Some(ally) = target {
+        let offset = scene.offset(ally.point);
+        if byron {
+            return Some(offset.map(|v| v / range));
+        }
+        return unit(offset);
+    }
+    own.filter(|hp| *hp < 0.38).map(|_| [0., 0.])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        frame::Frame,
+        settings::Settings,
+        vision::{Detection, Terrain},
+    };
+    #[test]
+    fn support_without_enemy_and_no_deployment_inside_hazards() {
+        let mut settings = Settings::default();
+        settings.queue[0].super_reach = 0.45;
+        let mut pixels = vec![0; 640 * 360 * 3];
+        for y in 120..124 {
+            for x in 380..388 {
+                let i = 3 * (640 * y + x);
+                pixels[i..i + 3].copy_from_slice(&[240, 190, 0]);
+            }
+        }
+        let frame = Frame::bgr(640, 360, pixels).unwrap();
+        let objects = [("player", 0.5), ("teammate", 0.625)].map(|(label, x)| Detection {
+            label,
+            point: [x, 0.5],
+            score: 0.95,
+            bounds: [0.; 4],
+        });
+        for (name, id) in [
+            ("Poco", 0),
+            ("Byron", 0),
+            ("Pam", 0),
+            ("Pam", 12),
+            ("Pam", 1),
+        ] {
+            settings.queue[0].brawler = name.into();
+            let mask = Terrain {
+                w: 64,
+                h: 36,
+                data: vec![id; 64 * 36].into(),
+            };
+            let t = Tick {
+                frame: &frame,
+                objects: &objects,
+                terrain: Some(&mask),
+                entry: &settings.queue[0],
+                settings: &settings,
+                now: 1.,
+                captured_at: 1.,
+                showdown: true,
+                ball: false,
+            };
+            let aim = support_super(&t);
+            if id != 0 {
+                assert!(aim.is_none());
+                continue;
+            }
+            let [x, y] = aim.unwrap();
+            assert!(x > 0. && x.hypot(y) <= 1.);
+            if name == "Byron" {
+                assert!((x - 0.222222222 / 0.45).abs() < 1e-5);
+            }
+        }
+    }
+}

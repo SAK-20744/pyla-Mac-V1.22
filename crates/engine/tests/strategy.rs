@@ -716,3 +716,50 @@ fn open_ground_and_reappearing_enemies_leave_no_bush_threat() -> anyhow::Result<
     );
     Ok(())
 }
+
+#[test]
+fn heal_visible_allies_but_respect_cover_and_finishers() -> anyhow::Result<()> {
+    let mut game = Duo::new()?;
+    let mut pixels = vec![0; 640 * 360 * 3];
+    for (left, fill, color) in [
+        (220, 10, [230, 180, 0]),
+        (380, 40, [230, 180, 0]),
+        (460, 7, [0, 0, 220]),
+    ] {
+        for y in 120..124 {
+            for x in left..left + fill {
+                let i = 3 * (y * 640 + x);
+                pixels[i..i + 3].copy_from_slice(&color);
+            }
+        }
+    }
+    game.frame = Frame::bgr(640, 360, pixels)?;
+    let hurt = ("teammate", 0.375);
+    let full = ("teammate", 0.625);
+    for name in ["Byron", "Poco", "Berry", "Doug"] {
+        game.settings.queue[0].brawler = name.into();
+        let action = game.tick(1., &[full, hurt])?;
+        assert_eq!(action.target_label, Some("teammate"), "{name}");
+        assert!(action.aim.unwrap()[0] < 0.);
+    }
+    game.settings.queue[0].brawler = "Wendy".into();
+    assert_eq!(game.tick(1.1, &[hurt])?.aim, None);
+    assert_eq!(
+        game.tick(1.2, &[hurt, ("enemy", 0.18)])?.target_label,
+        Some("teammate")
+    );
+    game.settings.queue[0].brawler = "Byron".into();
+    assert_eq!(
+        game.tick(1.3, &[hurt, ("enemy", 0.75)])?.target_label,
+        Some("enemy")
+    );
+    assert_eq!(
+        game.tick(1.4, &[full, ("teammate_indicator", 0.375)])?.aim,
+        None
+    );
+    for row in Arc::make_mut(&mut game.terrain.data).chunks_mut(256) {
+        row[110] = 1;
+    }
+    assert_eq!(game.tick(1.5, &[hurt])?.aim, None);
+    Ok(())
+}

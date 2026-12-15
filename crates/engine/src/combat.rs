@@ -204,7 +204,10 @@ impl Combat {
             }
             if key != "super"
                 && (decision.ability.is_none()
-                    || matches!(decision.target_label, Some("box" | "enemy_spawnable")))
+                    || matches!(
+                        decision.target_label,
+                        Some("box" | "enemy_spawnable" | "teammate")
+                    ))
             {
                 continue;
             }

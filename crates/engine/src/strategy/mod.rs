@@ -13,6 +13,7 @@ mod reserve;
 mod route;
 mod script;
 mod steering;
+mod support;
 mod targets;
 
 use crate::{
@@ -27,6 +28,7 @@ use route::{Path, Planner, Route};
 pub(crate) use script::check_worker;
 pub use script::import;
 use std::sync::Arc;
+pub(crate) use support::support_super;
 pub(crate) use targets::super_offset;
 use targets::{Scene, Targets};
 pub use targets::{player, super_target};
@@ -80,6 +82,7 @@ pub struct Strategy {
     portal_since: Option<f64>,
     support_track: Option<(Point, f64)>,
     possession: Option<f64>,
+    course: Option<(Point, f64, &'static str)>,
     movement: Movement,
     reduction: Reduction,
     planner: Option<Planner>,
@@ -489,6 +492,7 @@ impl Strategy {
     }
 
     pub fn decide(&mut self, tick: &Tick) -> Result<Decision> {
+        let course = self.course.take();
         if self.script.as_ref().is_some_and(|s| !s.matches(tick)) {
             self.script = None;
         }
@@ -614,7 +618,8 @@ impl Strategy {
             && !holding
             && tick.settings.read_badges
             && matches!(tick.entry.style.as_str(), "balanced" | "support");
-        let mut health = None;
+        let mut health = self.senses.health;
+        let mut rounds = self.senses.ammo;
         let recovering = if conserve {
             let (hp, ammo) = if enhanced || remember {
                 (self.senses.health, self.senses.ammo)
@@ -623,7 +628,11 @@ impl Strategy {
                 perception::player_readings(tick.frame, player)
             };
             health = hp;
+            rounds = ammo;
             self.reserve.update(stamp, hp, ammo)
+                || (hp.is_some_and(|v| v < 0.6)
+                    && ammo.is_some_and(|n| n <= 1)
+                    && support::covered(&scene, tick))
         } else {
             self.reserve = Default::default();
             false
@@ -844,6 +853,29 @@ impl Strategy {
             decision.aim = None;
             decision.ability = None;
         }
+        if !holding
+            && !targets.ball_near
+            && gas.is_none()
+            && tick.settings.read_badges
+            && matches!(tick.entry.style.as_str(), "balanced" | "support")
+            && let Some(aim) = support::shot(
+                &scene,
+                tick,
+                recovering,
+                targets
+                    .selected
+                    .filter(|o| o.label == "enemy" && decision.aim.is_some())
+                    .map(|o| o.point),
+                rounds,
+            )
+        {
+            decision.aim = Some(aim);
+            decision.ability = Some("attack");
+            decision.target_label = Some("teammate");
+            if dest.1 == "Peeking around cover" {
+                dest = Destination(pos, "Supporting teammate");
+            }
+        }
         if targets.ball_near {
             decision.aim = None;
             decision.ability = None;
@@ -952,6 +984,30 @@ impl Strategy {
             decision.direction = None;
             dest.1 = "Waiting outside damage zone";
             path = Arc::default();
+        }
+        // Ignore small steering changes only on the same safe route.
+        if tick.settings.smooth_movement
+            && !holding
+            && !retreat
+            && gas.is_none()
+            && path.len() >= 5
+            && !tick.entry.brawler.is_empty()
+            && let Some(dir) = decision.direction
+        {
+            if let Some((prior, at, reason)) = course
+                && dest.1 == reason
+                && (0.0..0.15).contains(&(stamp - at))
+                && norm(relative(dir, prior, 1.)) < 0.09
+            {
+                let to = [pos[0] + prior[0] * 0.09 / ratio, pos[1] + prior[1] * 0.09];
+                if to.iter().all(|v| (0.0..1.0).contains(v))
+                    && steering::open(&grid, pos, to)
+                    && mask.clear(pos, to, true)
+                {
+                    decision.direction = Some(prior);
+                }
+            }
+            self.course = decision.direction.map(|d| (d, stamp, dest.1));
         }
         decision.reason = dest.1.into();
         decision.path = path.iter().map(|&p| grid.center(p)).collect();

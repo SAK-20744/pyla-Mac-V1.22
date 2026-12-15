@@ -182,6 +182,13 @@ pub(super) fn badge(f: &Frame, [px, py]: Point, label: &str) -> Option<(f64, Opt
                 (width / 10..=width / 4)
                     .filter_map(|dy| slots(f, row + dy, left, width))
                     .max()
+            } else if label == "teammate" {
+                // An empty strip is indistinguishable from the background.
+                // Require positive slot evidence on adjacent rows.
+                (width / 10..width / 4).find_map(|dy| {
+                    let n = slots(f, row + dy, left, width)?;
+                    (n > 0 && slots(f, row + dy + 1, left, width) == Some(n)).then_some(n)
+                })
             } else {
                 None
             };
@@ -345,7 +352,21 @@ impl Perception {
             {
                 continue;
             }
-            let next = planned.map_or(0., |d| d[0] * dir[0] + d[1] * dir[1]);
+            let mut next = planned.map_or(0., |d| d[0] * dir[0] + d[1] * dir[1]);
+            for other in self.shots.iter().filter(|s| s.confirmed()) {
+                let point = [other.pos[0] / scene.ratio, other.pos[1]];
+                let travel = soonest.min(0.35);
+                let miss = norm(delta(
+                    [to[0] * scene.ratio, to[1]],
+                    [
+                        other.pos[0] + travel * other.velocity[0],
+                        other.pos[1] + travel * other.velocity[1],
+                    ],
+                ));
+                if miss < 0.09 && scene.mask.clear(point, to, false) {
+                    next -= (0.09 - miss) * 35.;
+                }
+            }
             if next > score {
                 score = next;
                 best = Some(dir)
@@ -396,6 +417,27 @@ mod tests {
         assert_eq!(read([173, 138, 212]), None);
     }
 
+    #[test]
+    fn ally_ammo_needs_two_matching_rows_and_a_visible_bar() {
+        let mut pixels = vec![0; 640 * 360 * 3];
+        for y in 120..124 {
+            for x in 300..340 {
+                let i = 3 * (y * 640 + x);
+                pixels[i..i + 3].copy_from_slice(&[235, 180, 0]);
+            }
+        }
+        for n in 0..=2 {
+            if n > 0 {
+                for x in 300..340 {
+                    let i = 3 * ((125 + n) * 640 + x);
+                    pixels[i..i + 3].copy_from_slice(&[15, 100, 220]);
+                }
+            }
+            let f = Frame::bgr(640, 360, pixels.clone()).unwrap();
+            let (_, rounds) = badge(&f, [320. / 360., 0.5], "teammate").unwrap();
+            assert_eq!(rounds, (n == 2).then_some(3));
+        }
+    }
     #[test]
     fn camera_translation_does_not_become_enemy_velocity() {
         let image = |dx: usize| {
