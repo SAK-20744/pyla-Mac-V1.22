@@ -54,7 +54,7 @@ checksum = "57b212daf2e827b1ccdd778b7eb48ba433e58cb0e4f27b43cd6b7a608425a014"
 
 [[package]]
 name = "alyp"
-version = "1.1.1"
+version = "1.1.2"
 dependencies = [
  "alyp-engine",
  "anyhow",
@@ -92,7 +92,7 @@ dependencies = [
 
 [[package]]
 name = "alyp-engine"
-version = "1.1.1"
+version = "1.1.2"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -141,7 +141,7 @@ dependencies = [
 
 [[package]]
 name = "alyp-style"
-version = "1.1.1"
+version = "1.1.2"
 dependencies = [
  "anyhow",
  "monty",
@@ -6553,7 +6553,7 @@ dependencies = [
 
 [[package]]
 name = "xtask"
-version = "1.1.1"
+version = "1.1.2"
 dependencies = [
  "anyhow",
  "cargo_metadata",
