@@ -203,9 +203,12 @@ fn trace_roundtrip_with_duplicate_frames_and_inputs() -> Result<()> {
 fn reads_a_recording_from_version_1_0_11() -> Result<()> {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/recording.zip");
     let mut old = Recording::open(&path)?;
+    // The 1.0.11 manifest explicitly saved direct aim, even for unnamed entries.
+    let mut expected = Settings::default();
+    expected.queue[0].projectile_speed = 0.;
     assert_eq!(
         Settings::from_value(old.manifest["settings"].clone())?,
-        Settings::default()
+        expected
     );
     let frame = Frame::bgr(160, 90, vec![55; 160 * 90 * 3])?;
     for _ in 0..2 {
