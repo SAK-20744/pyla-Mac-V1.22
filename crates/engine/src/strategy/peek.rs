@@ -1,7 +1,7 @@
 // Distances here are fractions of the viewport height, including x.
 use super::{Grid, Point, Scene, Tick, norm, steering, unit};
 
-fn margin(age: f64) -> f64 {
+pub(super) fn margin(age: f64) -> f64 {
     // Allow more space at a corner on an older capture. This is a bounded
     // uncertainty allowance, not a measurement of the emulator's input delay.
     0.009 + age.clamp(0., 0.125) * 0.12
@@ -55,11 +55,12 @@ pub(super) fn check(
     };
     let mut best = None;
     let mut cost = f64::INFINITY;
-    for offset in [0.035, -0.035, 0.065, -0.065, 0.095, -0.095] {
+    for offset in [0.035, -0.035, 0.065, -0.065, 0.095, -0.095, 0.125, -0.125] {
         let p = [from[0] - y * offset / scene.ratio, from[1] + x * offset];
         if p.iter().all(|v| (0.0..1.0).contains(v))
             && norm(super::relative(target, p, scene.ratio)) <= tick.entry.reach
             && steering::open(grid, from, p)
+            && !super::damage::marked(scene, p)
             && scene.mask.clear(from, p, true)
             && lane(scene, p, target, radius)
         {

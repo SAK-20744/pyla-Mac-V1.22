@@ -23,6 +23,8 @@ fn threatened(scene: &Scene, point: Point) -> bool {
 
 fn allies(scene: &Scene, t: &Tick) -> Vec<Ally> {
     let mut result = Vec::new();
+    // An HP strip can fall inside both search regions when players overlap.
+    // Do not reuse a single strip for two differently positioned allies.
     for o in scene
         .objects
         .iter()
@@ -30,6 +32,14 @@ fn allies(scene: &Scene, t: &Tick) -> Vec<Ally> {
     {
         let d = scene.distance(o.point);
         if !(0.035..=0.75).contains(&d)
+            || scene.objects.iter().any(|other| {
+                let [dx, dy] = relative(o.point, other.point, scene.ratio);
+                other.label == "teammate"
+                    && other.score >= 0.55
+                    && other.point != o.point
+                    && dx.abs() < 0.04
+                    && dy.abs() < 0.115
+            })
             || result
                 .iter()
                 .any(|a: &Ally| norm(relative(o.point, a.point, scene.ratio)) < 0.04)
@@ -77,6 +87,8 @@ pub(super) fn shot(
     let shield = name.eq_ignore_ascii_case("Wendy");
     let lob = name.eq_ignore_ascii_case("Berry");
     let reach = t.entry.reach;
+    let clearance =
+        super::peek::margin(t.now - t.captured_at + t.settings.aim_delay_ms as f64 / 1000.);
     if enemy.is_some_and(|[x, y]| {
         scene.distance([x, y]) < 0.14
             || badge(t.frame, [x * scene.ratio, y], "enemy").is_some_and(|b| b.0 <= 0.25)
@@ -92,7 +104,8 @@ pub(super) fn shot(
             || ally.hp >= 0.8
             || ((recovering || ammo == Some(1)) && (ally.hp > 0.32 || !ally.pressured))
             || (enemy.is_some() && ally.hp > 0.4 && !(ally.pressured && ally.hp < 0.56))
-            || (!t.entry.lob && !super::peek::lane(scene, scene.player.point, ally.point, 0.009))
+            || (!t.entry.lob
+                && !super::peek::lane(scene, scene.player.point, ally.point, clearance))
         {
             continue;
         }
@@ -120,7 +133,7 @@ pub(super) fn shot(
                     scene.player.point[1] + lead[1],
                 ];
                 if end.iter().all(|v| (0.0..1.0).contains(v))
-                    && (t.entry.lob || super::peek::lane(scene, scene.player.point, end, 0.009))
+                    && (t.entry.lob || super::peek::lane(scene, scene.player.point, end, clearance))
                 {
                     offset = lead;
                 }
@@ -177,7 +190,19 @@ fn placement(scene: &Scene, t: &Tick, team: &[Ally], own: Option<f64>) -> Option
     let mut best = None;
     let mut score = 0.;
     // Evaluate a small fixed lattice around the player and each injured ally.
-    for center in std::iter::once(from).chain(team.iter().filter(|a| needs(a)).map(|a| a.point)) {
+    // A midpoint can cover two teammates even if neither individual
+    // lattice includes a shared site. Bound the pair search on noisy frames.
+    let centers: Vec<_> = std::iter::once(from)
+        .chain(team.iter().filter(|a| needs(a)).map(|a| a.point))
+        .take(4)
+        .collect();
+    let midpoints = centers.iter().enumerate().flat_map(|(i, &a)| {
+        centers.iter().skip(i + 1).filter_map(move |&b| {
+            (norm(relative(a, b, scene.ratio)) < 0.28)
+                .then_some([(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5])
+        })
+    });
+    for center in centers.iter().copied().chain(midpoints) {
         for dx in [-0.075, 0., 0.075] {
             for dy in [-0.075, 0., 0.075] {
                 let p = [center[0] + dx / scene.ratio, center[1] + dy];
@@ -201,7 +226,7 @@ fn placement(scene: &Scene, t: &Tick, team: &[Ally], own: Option<f64>) -> Option
                 }
                 for a in team.iter().filter(|a| needs(a)) {
                     let dist = norm(relative(p, a.point, scene.ratio));
-                    if dist < 0.14 {
+                    if dist < 0.14 && (!shield || a.pressured) {
                         value += (1. - a.hp) * (2. - dist * 5.);
                     }
                 }
@@ -284,6 +309,74 @@ mod tests {
         settings::Settings,
         vision::{Detection, Terrain},
     };
+    #[test]
+    fn adjacent_allies_cannot_share_one_health_bar() {
+        let mut pixels = vec![0; 640 * 360 * 3];
+        for y in 120..124 {
+            for x in 380..388 {
+                let i = 3 * (y * 640 + x);
+                pixels[i..i + 3].copy_from_slice(&[240, 190, 0]);
+            }
+        }
+        let frame = Frame::bgr(640, 360, pixels).unwrap();
+        let objects =
+            [("player", 0.5), ("teammate", 0.625), ("teammate", 0.63)].map(|(label, x)| {
+                Detection {
+                    point: [x, 0.5],
+                    label,
+                    bounds: [0.; 4],
+                    score: 0.95,
+                }
+            });
+        let mask = Terrain {
+            w: 64,
+            h: 36,
+            data: vec![0; 64 * 36].into(),
+        };
+        let settings = Settings::default();
+        let tick = Tick {
+            frame: &frame,
+            objects: &objects,
+            terrain: Some(&mask),
+            entry: &settings.queue[0],
+            settings: &settings,
+            now: 1.,
+            captured_at: 1.,
+            showdown: true,
+            ball: false,
+        };
+        let scene = Scene {
+            objects: &objects,
+            player: &objects[0],
+            mask: &mask,
+            ratio: frame.ratio(),
+        };
+        assert!(allies(&scene, &tick).is_empty());
+        let single = Scene {
+            objects: &objects[..2],
+            ..scene
+        };
+        assert_eq!(allies(&single, &tick).len(), 1);
+        // The same pair of overlapping detections cannot satisfy Trio's
+        // two-injured-allies exception. Duo needs only one.
+        let foe = Detection {
+            point: [0.25, 0.5],
+            label: "enemy",
+            ..objects[0]
+        };
+        assert!(!super::super::reserve::urgent(
+            &scene,
+            &tick,
+            &foe,
+            crate::settings::TRIO
+        ));
+        assert!(super::super::reserve::urgent(
+            &single,
+            &tick,
+            &foe,
+            crate::settings::DUO
+        ));
+    }
     #[test]
     fn placement_needs_room_at_every_edge() {
         let actor = Detection {
