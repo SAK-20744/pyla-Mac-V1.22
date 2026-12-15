@@ -1,20 +1,50 @@
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { ChevronDown, Download, Monitor, Pause, Play } from "lucide-react";
 import { Button } from "../ui/Button";
 import { DeviceBenchmark } from "./device-benchmark";
 import { t } from "./i18n";
 import { sessionText } from "./i18n/session";
+import { createFrameBuffer } from "./session-state";
+
+function PreviewFrame({ image, name, frozen, displayed }) {
+  const stage = useRef(null);
+  const buffer = useRef(null);
+  const label = useRef(name);
+  useLayoutEffect(() => {
+    label.current = name;
+    const frame = stage.current.firstElementChild;
+    if (frame) frame.alt = name;
+  }, [name]);
+  useLayoutEffect(() => {
+    if (frozen && stage.current.firstElementChild) return;
+    const frames = createFrameBuffer((frame, jpeg) => {
+      frame.alt = label.current;
+      stage.current.replaceChildren(frame);
+      displayed.current.jpeg = jpeg;
+      displayed.current.count++;
+    });
+    buffer.current = frames;
+    return () => {
+      frames.close();
+      buffer.current = null;
+    };
+  }, [displayed, frozen]);
+  useLayoutEffect(() => {
+    buffer.current?.push(image);
+  }, [image, frozen]);
+  useLayoutEffect(() => () => { displayed.current.jpeg = null; }, [displayed]);
+  return <div className="debug-stage" ref={stage} />;
+}
 
 export function Debug({ serial, profile, openDashboard, preview, frozen, setFrozen, status: session, statusError, task, api, showTimings, setShowTimings }) {
   const { image, status } = useSyncExternalStore(preview.subscribe, preview.getSnapshot);
   const current = status ?? session;
-  const imageSource = useMemo(() => image && "data:image/jpeg;base64," + image, [image]);
   const live = !frozen && !statusError && (current.frame_live ?? Boolean(current.active && !current.paused));
   const name = frozen ? t("Frozen frame") : live ? t("Latest game frame") : t("Last captured frame");
   const timings = (live || frozen) && current.timings;
   const [rates, setRates] = useState(null);
   const counters = useRef(null);
-  const displayed = useRef(0);
+  const displayed = useRef({ count: 0, jpeg: null });
   counters.current = timings || null;
   useEffect(() => {
     if (!live) {
@@ -25,7 +55,7 @@ export function Debug({ serial, profile, openDashboard, preview, frozen, setFroz
       time: performance.now(),
       engineTime: counters.current?.sample_time,
       captureStarted: counters.current?.capture_started,
-      shown: displayed.current,
+      shown: displayed.current.count,
       source: counters.current?.captured != null ? "total" : counters.current?.capture,
       captured:
         counters.current?.captured ?? (counters.current?.capture === "video"
@@ -84,7 +114,7 @@ export function Debug({ serial, profile, openDashboard, preview, frozen, setFroz
             {frozen ? <Play aria-hidden="true" /> : <Pause aria-hidden="true" />}
             {frozen ? t("Resume preview") : t("Freeze preview")}
           </Button>}
-          {image && <Button variant="outline" onClick={() => task(() => api("export", { jpeg: image }))}>
+          {image && <Button variant="outline" onClick={() => task(() => api("export", { jpeg: displayed.current.jpeg ?? image }))}>
             <Download aria-hidden="true" />{t("Export JPEG")}
           </Button>}
         </div>
@@ -94,15 +124,10 @@ export function Debug({ serial, profile, openDashboard, preview, frozen, setFroz
           <strong>{image ? name : t("Game preview")}</strong>
           {image && (statusError || current.active) && <span role="status">{live || frozen ? state : interruption}</span>}
         </figcaption>
-        <div className="debug-stage">
-          {image ? (
-            <img
-              alt={name}
-              decoding="async"
-              src={imageSource}
-              onLoad={() => displayed.current++}
-            />
-          ) : (
+        {image ? (
+          <PreviewFrame key={current.queue_revision} image={image} name={name} frozen={frozen} displayed={displayed} />
+        ) : (
+          <div className="debug-stage">
             <div className="debug-placeholder">
               <Monitor size={24} aria-hidden="true" />
               <p>
@@ -112,8 +137,8 @@ export function Debug({ serial, profile, openDashboard, preview, frozen, setFroz
                 <Button variant="outline" onClick={openDashboard}>{t("Open dashboard")}</Button>
               )}
             </div>
-          )}
-        </div>
+          </div>
+        )}
         {(live || frozen) && (
           <footer className="debug-metrics">
             {live && rates && (

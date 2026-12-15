@@ -2,7 +2,7 @@ const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const { performanceMode, performanceModes, performanceSettings } = require("../src/performance.js");
 const { trophyChange } = require("../src/history-result.js");
-const { createPreview, PreviewClock, sessionSnapshot } = require("../src/session-state.js");
+const { createFrameBuffer, createPreview, PreviewClock, sessionSnapshot } = require("../src/session-state.js");
 
 test("idle debug polls preserve the last frame without rerendering it", () => {
   const preview = createPreview();
@@ -24,6 +24,65 @@ test("idle debug polls preserve the last frame without rerendering it", () => {
   unsubscribe();
   preview.clear();
   assert.equal(changes, 4);
+});
+
+test("a missing live frame preserves the picture only within its session", () => {
+  const preview = createPreview();
+  const live = { active: true, queue_revision: "one", preview_cursor: "one:1" };
+  preview.update({ ...live, image: "first" });
+  for (const cursor of [null, undefined, "one:2"]) {
+    preview.update({ ...live, preview_cursor: cursor });
+    assert.equal(preview.getSnapshot().image, "first");
+    assert.equal(preview.getSnapshot().cursor, "one:1");
+  }
+  preview.update({ ...live, queue_revision: "two", preview_cursor: null });
+  assert.equal(preview.getSnapshot().image, null);
+  assert.equal(preview.getSnapshot().cursor, null);
+});
+
+test("debug swaps decoded images, drops backlog and keeps the previous picture on error", async () => {
+  const shown = [], started = [];
+  const first = Promise.withResolvers();
+  const frames = createFrameBuffer((frame, jpeg) => shown.push([frame, jpeg]), async jpeg => {
+    started.push(jpeg);
+    if (jpeg === "one") return first.promise;
+    if (jpeg === "broken") throw new Error("Invalid JPEG");
+    return jpeg.toUpperCase();
+  });
+  const decoding = frames.push("one");
+  frames.push("two");
+  frames.push("three");
+  assert.deepEqual(started, ["one"]);
+  assert.deepEqual(shown, []);
+  first.resolve("ONE");
+  await decoding;
+  assert.deepEqual(started, ["one", "three"]);
+  await frames.push("broken");
+  assert.deepEqual(shown, [["ONE", "one"], ["THREE", "three"]]);
+  await frames.push("four");
+  assert.deepEqual(shown.at(-1), ["FOUR", "four"]);
+});
+
+test("returning to the displayed frame cancels a late replacement", async () => {
+  const shown = [];
+  const frames = createFrameBuffer(frame => shown.push(frame), async jpeg => jpeg);
+  await frames.push("original");
+  const replacement = frames.push("late");
+  frames.push("original");
+  await replacement;
+  assert.deepEqual(shown, ["original"]);
+});
+
+test("freezing the preview cancels pending and in-flight frames", async () => {
+  const shown = [];
+  const frames = createFrameBuffer(frame => shown.push(frame), async jpeg => jpeg);
+  await frames.push("shown");
+  const loading = frames.push("loading");
+  frames.push("next");
+  frames.close();
+  await loading;
+  await frames.push("late");
+  assert.deepEqual(shown, ["shown"]);
 });
 
 function frame(used, fps = 20, capture = 1) {

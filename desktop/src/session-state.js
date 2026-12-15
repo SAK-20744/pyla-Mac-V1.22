@@ -45,7 +45,8 @@ export function createPreview() {
       if (!image && previous && !previous.active && !status.active &&
           previous.preview_cursor === cursor && previous.queue_revision === status.queue_revision &&
           previous.delivery === status.delivery && previous.state === status.state) return;
-      const replaceFrame = image || cursor === null;
+      const newSession = status.queue_revision && status.queue_revision !== previous?.queue_revision;
+      const replaceFrame = image || newSession || (cursor === null && !status.active);
       publish({
         status,
         image: replaceFrame ? image || null : snapshot.image,
@@ -53,6 +54,46 @@ export function createPreview() {
       });
     },
     clear: () => publish(emptyPreview),
+  };
+}
+
+async function decodeFrame(jpeg) {
+  const frame = new Image();
+  frame.src = "data:image/jpeg;base64," + jpeg;
+  await frame.decode();
+  return frame;
+}
+
+export function createFrameBuffer(present, decode = decodeFrame) {
+  let pending = null;
+  let shown = null;
+  let busy = false;
+  let closed = false;
+  return {
+    async push(jpeg) {
+      if (closed) return;
+      pending = jpeg;
+      if (busy) return;
+      busy = true;
+      try {
+        while (pending) {
+          const next = pending;
+          pending = null;
+          if (next === shown) continue;
+          const frame = await decode(next).catch(() => null);
+          if (!closed && frame && !(pending && pending === shown)) {
+            present(frame, next);
+            shown = next;
+          }
+        }
+      } finally {
+        busy = false;
+      }
+    },
+    close() {
+      closed = true;
+      pending = null;
+    },
   };
 }
 

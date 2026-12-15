@@ -104,6 +104,7 @@ struct Live {
     last_event: String,
     frame_id: u64,
     preview_id: u64,
+    preview_at: f64,
     preview: Option<Preview>,
     report: Report,
     selection: Option<Selection>,
@@ -199,12 +200,16 @@ impl Session {
         picture: Picture,
         report: Report,
     ) {
+        let blank = picture.is_blank();
         let mut live = self.live.lock();
         live.current = true;
         live.frame_id += 1;
-        if !live.preview.as_ref().is_some_and(|p| p.matches(&picture)) {
-            live.preview_id = live.frame_id;
-            live.preview = Some(Preview::new(picture));
+        if !blank {
+            live.preview_at = report.captured_at;
+            if !live.preview.as_ref().is_some_and(|p| p.matches(&picture)) {
+                live.preview_id = live.frame_id;
+                live.preview = Some(Preview::new(picture));
+            }
         }
         live.selection = selection.filter(|s| Some(&s.id) != live.confirmed.as_ref());
         live.report = report;
@@ -297,10 +302,10 @@ impl Session {
             let age = live
                 .preview
                 .as_ref()
-                .map(|_| (now() - info.captured_at).max(0.));
+                .map(|_| (now() - live.preview_at).max(0.));
             let stale = receiving
                 && (phase == Some("waiting-input")
-                    || age.is_some_and(|a| a >= self.settings.max_frame_age.max(MENU_MAX_AGE)));
+                    || age.is_none_or(|a| a >= self.settings.max_frame_age.max(MENU_MAX_AGE)));
             let id = live
                 .preview
                 .as_ref()
@@ -456,6 +461,50 @@ mod tests {
             path: Vec::new(),
             aim: None,
         }
+    }
+
+    #[test]
+    fn black_frames_keep_the_last_picture_without_refreshing_its_age() -> Result<()> {
+        let session = session();
+        let publish = |pixels, captured_at| {
+            let mut picture = image();
+            picture.frame = Frame::bgr(64, 36, pixels).unwrap();
+            session.publish(
+                "Live",
+                "playing",
+                None,
+                picture,
+                Report {
+                    captured_at,
+                    ..Default::default()
+                },
+            );
+        };
+        let size = 64 * 36 * 3;
+        publish(vec![0; size], now());
+        let empty = session.status(None, Some(""))?;
+        assert!(empty["image"].is_null());
+        assert_eq!(empty["frame_stale"], true);
+        publish(vec![120; size], now() - 10.);
+        let first = session.status(None, Some(""))?;
+        let cursor = first["preview_cursor"].as_str();
+        for black in [0, 3, 16] {
+            publish(vec![black; size], now());
+            let held = session.status(None, cursor)?;
+            assert_eq!(held["preview_cursor"], first["preview_cursor"]);
+            assert!(held.get("image").is_none());
+            assert_eq!(held["frame_stale"], true);
+            assert!(held["frame_age_ms"].as_i64().unwrap() >= 10_000);
+            assert_eq!(session.status(None, Some(""))?["image"], first["image"]);
+        }
+        let mut dark = vec![0; size];
+        dark[0..24].fill(80);
+        publish(dark, now());
+        let next = session.status(None, cursor)?;
+        assert_ne!(next["preview_cursor"], first["preview_cursor"]);
+        assert_eq!(next["frame_live"], true);
+        assert!(next["image"].is_string());
+        Ok(())
     }
 
     #[test]
