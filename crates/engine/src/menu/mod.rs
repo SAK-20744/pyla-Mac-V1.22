@@ -9,7 +9,7 @@ use crate::{
     frame::Frame,
     history::matches::Matches,
     hud::Hsv,
-    ocr::{Reader, Word, words},
+    ocr::{Reader, Word, trophy_count, words},
     settings::{DUO, Point, Region, SOLO, TRIO},
     vision::Detection,
 };
@@ -23,6 +23,7 @@ pub use templates::{Screen, Templates};
 
 pub const HOLD_SECONDS: f64 = 8.;
 const MENU_INTERVAL: f64 = 0.65;
+const TROPHY_READ_TIMEOUT: f64 = 3.;
 const INTRO_INTERVAL: f64 = 0.2;
 const NEVER: f64 = f64::NEG_INFINITY;
 const BACK: Point = [100. / 1920., 60. / 1080.];
@@ -99,7 +100,7 @@ pub struct Menu<R = Reader> {
     pub state: String,
     pub action: Option<Action>,
     pub outcome: Option<String>,
-    pub trophy_sample: Option<(usize, Option<u64>)>,
+    pub trophy_sample: Option<(usize, f64, Option<u64>)>,
     pub rematch: Option<(usize, f64)>,
     after_match: Option<(i64, f64, Option<u64>)>,
     reward: Reward,
@@ -227,7 +228,7 @@ impl<R: Recognition> Menu<R> {
 
     fn count(&mut self, frame: &Frame, words: &[Word]) -> Result<Option<u64>> {
         let region = self.matches.settings.trophy_region;
-        if let Some(value) = words::trophies(words, region) {
+        if let Some(value) = trophy_count(frame, words, region) {
             return Ok(Some(value));
         }
         let start = Instant::now();

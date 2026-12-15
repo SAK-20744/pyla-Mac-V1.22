@@ -1,6 +1,6 @@
 use super::{
     Action, BACK, Gesture, Input, Intro, MENU_INTERVAL, Menu, NEVER, PROCEED, Phase, Recognition,
-    Reward, Screen, Selection, lobby, title_at,
+    Reward, Screen, Selection, TROPHY_READ_TIMEOUT, lobby, title_at,
 };
 use crate::{
     frame::Frame,
@@ -190,9 +190,9 @@ impl<R: Recognition> Menu<R> {
         {
             save(input, || self.matches.confirm_trophies(value as i64))?;
             if !self.matches.complete() && brawler_key(&self.matches.entry().brawler) == key {
-                self.trophy_sample = Some((self.matches.progress.index, count));
+                self.trophy_sample = Some((self.matches.progress.index, first, count));
             }
-        } else if now - first >= 3. {
+        } else if now - first >= TROPHY_READ_TIMEOUT {
             self.matches.pending_trophies = None;
         } else {
             self.after_match = Some(sample);
@@ -251,22 +251,29 @@ impl<R: Recognition> Menu<R> {
         }
         let value = self.count(frame, words)?;
         let index = self.matches.progress.index;
-        let sample = (index, value);
-        if value.is_none() || self.trophy_sample != Some(sample) {
-            self.trophy_sample = Some(sample);
-            if targeted || value.is_some() {
-                self.state = if value.is_none() {
-                    "Cannot read trophies. Check the trophy counter region in Settings."
-                } else {
-                    "Reading trophies"
-                }
-                .into();
-                return Ok(Some(false));
+        let previous = self
+            .trophy_sample
+            .filter(|&(i, _, last)| i == index && last == value);
+        let first = previous.map_or(self.last_read, |(_, since, _)| since);
+        self.trophy_sample = Some((index, first, value));
+        let Some(count) = value else {
+            if !targeted {
+                return Ok(None);
             }
-        } else if allowed && input.enabled()? {
-            let completed = save(input, || {
-                self.matches.record_trophies(value.unwrap() as i64, true)
-            })?;
+            self.state = if self.last_read - first >= TROPHY_READ_TIMEOUT {
+                "Cannot read trophies. Check the trophy counter region in Settings."
+            } else {
+                "Reading trophies"
+            }
+            .into();
+            return Ok(Some(false));
+        };
+        if previous.is_none() {
+            self.state = "Reading trophies".into();
+            return Ok(Some(false));
+        }
+        if allowed && input.enabled()? {
+            let completed = save(input, || self.matches.record_trophies(count as i64, true))?;
             if index != self.matches.progress.index {
                 self.trophy_sample = None;
                 if completed {

@@ -100,7 +100,7 @@ fn from_profile(profile: &str) -> Result<(Menu<Recognizer>, Frame, Controls)> {
 fn two_matching_counts_are_required_before_play_and_after_a_win() -> Result<()> {
     let (mut m, f, mut input) = fixture("trophies=1000")?;
     m.evaluate(&f, &mut input, 0., 0., false)?;
-    assert!(m.state.contains("Cannot read trophies"));
+    assert_eq!(m.state, "Reading trophies");
     for (t, n) in [(1., 1000), (2., 995), (3., 995)] {
         assert!(input.taps.is_empty());
         assert!(!m.evaluate_with_count(&f, &mut input, t, n)?);
@@ -119,6 +119,39 @@ fn two_matching_counts_are_required_before_play_and_after_a_win() -> Result<()> 
     assert!(m.evaluate_with_count(&f, &mut input, 52., 1000)?);
     assert_eq!(m.state, "Queue complete");
     assert_eq!(input.taps.len(), 1);
+    Ok(())
+}
+
+#[test]
+fn an_unreadable_counter_warns_only_after_a_continuous_wait_and_can_recover() -> Result<()> {
+    let (mut m, f, mut input) = fixture("trophies=1000")?;
+    for now in [0., 1., 2., 3., 4.] {
+        assert!(!m.evaluate(&f, &mut input, now, now, false)?);
+        assert_eq!(m.state.starts_with("Cannot read trophies"), now >= 3.);
+        assert_eq!(m.matches.trophies, None);
+        assert!(input.taps.is_empty());
+    }
+    assert!(!m.evaluate_with_count(&f, &mut input, 5., 1000)?);
+    m.reader.count = None;
+    assert!(!m.evaluate(&f, &mut input, 6., 6., false)?);
+    assert_eq!(m.state, "Reading trophies");
+    assert!(!m.evaluate_with_count(&f, &mut input, 7., 1000)?);
+    assert!(!m.evaluate_with_count(&f, &mut input, 8., 0)?);
+    assert!(input.taps.is_empty());
+    assert!(!m.evaluate_with_count(&f, &mut input, 9., 0)?);
+    assert_eq!(m.matches.trophies, Some(0));
+    assert_eq!(input.taps, [[0.9, 0.9]]);
+    Ok(())
+}
+
+#[test]
+fn missing_trophies_do_not_block_match_or_win_goals() -> Result<()> {
+    for goal in ["matches=1", "wins=1"] {
+        let (mut m, f, mut input) = fixture(goal)?;
+        assert!(!m.evaluate(&f, &mut input, 0., 0., false)?);
+        assert_eq!(input.taps, [[0.9, 0.9]]);
+        assert_eq!(m.matches.trophies, None);
+    }
     Ok(())
 }
 

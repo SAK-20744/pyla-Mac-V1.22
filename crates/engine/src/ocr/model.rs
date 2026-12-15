@@ -165,7 +165,7 @@ impl Engine {
         boxes::detect(pred, w, h, frame.w, frame.h)
     }
 
-    fn recognize_batch(&mut self, images: &[Frame]) -> Result<Vec<Readout>> {
+    pub(super) fn recognize_batch(&mut self, images: &[Frame]) -> Result<Vec<Readout>> {
         let max_ratio = images.iter().map(Frame::ratio).fold(320. / 48., f64::max);
         let width = (max_ratio * 48.) as usize;
         ensure!((1..=8192).contains(&width), "Invalid OCR text width");

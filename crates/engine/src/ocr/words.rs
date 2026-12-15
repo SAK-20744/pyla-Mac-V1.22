@@ -274,43 +274,56 @@ pub fn friendly(words: &[Word]) -> bool {
     .is_some()
 }
 
-pub fn trophies(words: &[Word], region: Region) -> Option<u64> {
-    let mut numbers = words.iter().filter(|w| w.inside(region)).filter_map(|w| {
-        let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
-        let value = if let Some((a, b)) = w.text.split_once(' ') {
-            if a.len() > 2 || b.len() != 3 || !digits(a) || !digits(b) {
-                return None;
-            }
-            w.key().parse().ok()?
-        } else {
-            if w.text.len() > 5 || !digits(&w.text) {
-                return None;
-            }
-            w.text.parse::<u64>().ok()?
-        };
-        Some((w.point, value))
-    });
-    let mut first = numbers.next()?;
-    let Some(mut other) = numbers.next() else {
-        let badge = region == TROPHY_REGION
-            && (0.52..=0.61).contains(&first.0[0])
-            && (1..=11).contains(&first.1);
-        return (!badge).then_some(first.1);
-    };
-    if numbers.next().is_some() || region != TROPHY_REGION {
+pub(super) fn trophy_number(text: &str) -> Option<u64> {
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    if let Some((a, b)) = text.split_once(' ') {
+        if a.len() > 2 || b.len() != 3 || !digits(a) || !digits(b) {
+            return None;
+        }
+        return Some(a.parse::<u64>().ok()? * 1000 + b.parse::<u64>().ok()?);
+    }
+    if text.len() > 5 || !digits(text) {
         return None;
     }
-    if other < first {
-        std::mem::swap(&mut first, &mut other);
+    text.parse().ok()
+}
+
+pub(super) fn trophy_candidate(words: &[Word], region: Region) -> Option<(&Word, u64)> {
+    let mut numbers = words
+        .iter()
+        .filter(|w| w.inside(region))
+        .filter_map(|w| Some((w, trophy_number(&w.text)?)));
+    let mut first = numbers.next()?;
+    if region != TROPHY_REGION {
+        return numbers.next().is_none().then_some(first);
     }
-    let ([x, y], count) = first;
-    let ([bx, by], badge) = other;
-    ((0.44..=0.55).contains(&x)
-        && (0.52..=0.61).contains(&bx)
-        && (0.04..=0.14).contains(&(bx - x))
-        && (y - by).abs() <= 0.04
-        && (1..=11).contains(&badge))
-    .then_some(count)
+    if let Some(mut other) = numbers.next() {
+        if other.0.point[0] < first.0.point[0] {
+            std::mem::swap(&mut first, &mut other);
+        }
+        let [x, y] = first.0.point;
+        let [bx, by] = other.0.point;
+        if numbers.next().is_some()
+            || !(0.44..=0.55).contains(&x)
+            || !(0.52..=0.61).contains(&bx)
+            || !(0.04..=0.14).contains(&(bx - x))
+            || (y - by).abs() > 0.04
+            || !(1..=11).contains(&other.1)
+        {
+            return None;
+        }
+    } else if (0.52..=0.61).contains(&first.0.point[0]) && (1..=11).contains(&first.1) {
+        return None;
+    }
+    let [x, y] = first.0.point;
+    let labeled = words.iter().any(|w| {
+        matches!(
+            w.text.as_str(),
+            "tier" | "rank" | "rang" | "power" | "pouvoir"
+        ) && (x - w.point[0]).abs() < 0.02
+            && (0.0..0.05).contains(&(y - w.point[1]))
+    });
+    (!labeled).then_some(first)
 }
 
 pub fn result(words: &[Word], showdown: bool) -> Option<String> {
@@ -413,12 +426,30 @@ mod tests {
     }
     #[test]
     fn distinguishes_level_and_trophies() {
+        let trophies = |words: &[Word], region| trophy_candidate(words, region).map(|(_, n)| n);
         let mut words = vec![word("8", 0.58, 0.2, 0.02)];
         assert_eq!(trophies(&words, TROPHY_REGION), None);
         words.push(word("1,036", 0.48, 0.2, 0.05));
         assert_eq!(trophies(&words, TROPHY_REGION), Some(1036));
         words.push(word("280", 0.42, 0.19, 0.05));
         assert_eq!(trophies(&words, TROPHY_REGION), None);
+        assert_eq!(trophies(&words, [0.55, 0.1, 0.61, 0.3]), Some(8));
+        assert_eq!(trophies(&words, [0.45, 0.1, 0.61, 0.3]), None);
+        let mut rank = vec![word("Rank", 0.45, 0.13, 0.03), word("18", 0.45, 0.16, 0.02)];
+        assert_eq!(trophies(&rank, TROPHY_REGION), None);
+        rank.push(word("11", 0.55, 0.16, 0.02));
+        assert_eq!(trophies(&rank, TROPHY_REGION), None);
+    }
+
+    #[test]
+    fn numeric_counters_allow_thousands_but_not_partial_labels() {
+        assert_eq!(trophy_number("0"), Some(0));
+        assert_eq!(trophy_number(&normalize("10,003")), Some(10_003));
+        for value in [
+            "", "o", "1l", "plus 9", "2 80", "1 000 0", "999999", "tier 5",
+        ] {
+            assert_eq!(trophy_number(value), None);
+        }
     }
     #[test]
     fn split_titles_and_confirmation() {
