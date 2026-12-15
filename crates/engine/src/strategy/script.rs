@@ -1,4 +1,4 @@
-use super::{Scene, Tick};
+use super::{Planner, Scene, Tick, navigation};
 use crate::{
     child::{Lines, companion},
     files, hud,
@@ -157,7 +157,37 @@ fn gas_counts(tick: &Tick, player: &Detection, threshold: f64, radius: f64) -> V
     json!({"up":counts[0],"down":counts[1],"left":counts[2],"right":counts[3]})
 }
 
+// Resolve only the selected brawler once when a script starts. The private
+// catalog is never copied into a profile, recording or worker context.
+fn local_speed(path: &Path, brawler: &str) -> Result<Option<u64>> {
+    let bytes = files::read_limited(path, 1 << 20)?;
+    let data: Value = serde_json::from_slice(&bytes).context("Invalid local brawler catalog")?;
+    let key = brawler_key(brawler);
+    let rows = data
+        .as_object()
+        .context("Expected a brawler catalog object")?;
+    let Some((_, row)) = rows.iter().find(|(name, _)| brawler_key(name) == key) else {
+        return Ok(None);
+    };
+    let speed = row["speed"]
+        .as_u64()
+        .filter(|v| *v > 0 && *v <= 100_000)
+        .context("Invalid brawler speed")?;
+    Ok(Some(speed))
+}
+
+#[derive(serde::Deserialize)]
+pub(super) struct Output {
+    pub movement: Point,
+    pub actions: Vec<String>,
+    #[serde(default)]
+    pub aims: Vec<Option<Point>>,
+    #[serde(default)]
+    pub aim_lengths: Vec<Option<f64>>,
+}
 pub(super) struct Style {
+    speed: Option<u64>,
+    uses_tiles: bool,
     worker: Lines,
     name: String,
     brawler: String,
@@ -172,8 +202,21 @@ impl Style {
             .pyla_styles
             .get(name)
             .context("Missing playstyle")?;
+        let speed = std::env::var_os("ALYP_PYLA_ROSTER")
+            .map(|path| local_speed(Path::new(&path), &tick.entry.brawler))
+            .transpose()?
+            .flatten();
         let worker = start(source)?;
         Ok(Self {
+            speed,
+            uses_tiles: [
+                "tiles_between(",
+                "move_towards(",
+                "world_point(",
+                "escape_poison_gas(",
+            ]
+            .iter()
+            .any(|key| source.contains(key)),
             worker,
             name: name.into(),
             brawler: tick.entry.brawler.clone(),
@@ -186,11 +229,23 @@ impl Style {
             && tick.entry.style.strip_prefix("pyla:") == Some(self.name.as_str())
             && tick.settings.pyla_styles.get(&self.name) == Some(&self.source)
     }
-    pub fn run(&mut self, tick: &Tick, scene: &Scene) -> Result<(Point, Vec<String>)> {
-        self.invoke(tick, scene)
+    pub fn run(
+        &mut self,
+        tick: &Tick,
+        scene: &Scene,
+        planner: &mut Planner,
+        senses: &super::perception::Perception,
+    ) -> Result<Output> {
+        self.invoke(tick, scene, planner, senses)
             .map_err(|e| anyhow::anyhow!("Playstyle {}: {e}", self.name))
     }
-    fn invoke(&mut self, tick: &Tick, scene: &Scene) -> Result<(Point, Vec<String>)> {
+    fn invoke(
+        &mut self,
+        tick: &Tick,
+        scene: &Scene,
+        planner: &mut Planner,
+        senses: &super::perception::Perception,
+    ) -> Result<Output> {
         let entry = tick.entry;
         let width = 1080. * scene.ratio;
         let bounds = |d: &Detection| {
@@ -219,18 +274,55 @@ impl Style {
             .get(&brawler_key(&name))
             .and_then(|v| v["super_type"].as_str())
             .unwrap_or("damage");
-        let info = json!({
+        let mut info = json!({
             "safe_range":(if entry.retreat_range==0.{entry.reach*0.45}else{entry.retreat_range})*1080.,
             "attack_range":entry.reach*1080.,"super_range":entry.super_reach*1080.,"hold_attack":entry.hold_seconds,
             "ignore_walls_for_attacks":entry.lob,"ignore_walls_for_supers":entry.super_lob,"super_type":kind
         });
+        info["speed"] = json!(self.speed.unwrap_or(720));
+        info["projectile_speed"] = json!(entry.projectile_speed * 6000.);
+        let shots: Vec<_> = senses.shots.iter().filter(|s|s.confirmed()).map(|s|json!({
+            "id":s.id,"point":s.pos.map(|v|v*1080.),"velocity":s.velocity.map(|v|v*20.),"radius":0.22,
+            "team":"enemy","origin":"unknown","conf":0.5,"team_confidence":0.5,"flying":false
+        })).collect();
+        let enemies: Vec<_> = senses.enemies.iter().map(|s|json!({"id":s.id,"point":s.pos.map(|v|v*1080.),"motion":s.velocity.map(|v|v*36.)})).collect();
+        let options = tick.settings.pyla_options.get(&self.name);
+        let tiles = options
+            .and_then(|o| o.get("tile_units"))
+            .and_then(Value::as_bool)
+            .unwrap_or(self.uses_tiles);
         let mut context = json!({
+            "style_options": options,
+            "tile_units": tiles,
+            "ground": [scene.player.point[0]*width,scene.player.point[1]*1080.,senses.camera[0]*1080.,senses.camera[1]*1080.,tick.showdown],
+            "observations":{"mode":if tick.settings.game_mode=="auto" && tick.showdown{"showdown"}else{&tick.settings.game_mode},"shots":shots,"enemies":enemies,"health":senses.health,"delay":tick.settings.aim_delay_ms as f64/1000.,"range":entry.reach*1080.},
+            "frame_received_at": tick.captured_at,
             "now": tick.now,
             "width": width,
             "brawler": name,
             "brawlers_info": {(name): info},
             "player_data": bounds(scene.player),
         });
+        // Pyla uses a 1080-high screen. Objectives use ground keypoints,
+        // unlike the actor rectangles passed to the legacy helpers.
+        for label in ["power_cube", "box", "teammate_indicator", "ball"] {
+            let mut points = Vec::new();
+            if (label == "ball" && tick.ball) || (label != "ball" && tick.showdown) {
+                points.extend(
+                    scene
+                        .objects
+                        .iter()
+                        .filter(|o| o.label == label)
+                        .map(|o| o.point),
+                );
+                points.sort_by(|&a, &b| scene.distance(a).total_cmp(&scene.distance(b)));
+                for [x, y] in &mut points {
+                    *x *= width;
+                    *y *= 1080.;
+                }
+            }
+            context["objective_points"][label] = json!(points);
+        }
         for (key, label) in [
             ("enemy_brawler_data", "enemy"),
             ("teammate_data", "teammate"),
@@ -275,7 +367,11 @@ impl Style {
         let mut cache: Vec<([f64; 2], Value)> = Vec::new();
         loop {
             let reply = response(&mut self.worker, deadline)?;
-            if let Some(gas) = reply.get("gas") {
+            if let Some(args) = reply.get("nav") {
+                let result =
+                    navigation::query(planner, scene, tick, serde_json::from_value(args.clone())?)?;
+                self.worker.send(&result)?;
+            } else if let Some(gas) = reply.get("gas") {
                 let params: [f64; 2] = serde_json::from_value(gas.clone())?;
                 if let Some((_, counts)) = cache.iter().find(|(k, _)| *k == params) {
                     self.worker.send(counts)?;
@@ -287,10 +383,7 @@ impl Style {
                     }
                 }
             } else {
-                return Ok((
-                    serde_json::from_value(reply["movement"].clone())?,
-                    serde_json::from_value(reply["actions"].clone())?,
-                ));
+                return Ok(serde_json::from_value(reply)?);
             }
         }
     }
@@ -301,6 +394,20 @@ mod tests {
     use super::*;
     use crate::{frame::Frame, settings::Settings, strategy::Strategy};
     use std::fs;
+
+    #[test]
+    fn local_catalog_only_returns_the_selected_speed() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let file = dir.path().join("info.json");
+        fs::write(
+            &file,
+            r#"{"test_unit":{"speed":750,"other":"unused"},"broken":{"speed":-1}}"#,
+        )?;
+        assert_eq!(local_speed(&file, "Test Unit")?, Some(750));
+        assert_eq!(local_speed(&file, "absent")?, None);
+        assert!(local_speed(&file, "broken").is_err());
+        Ok(())
+    }
 
     #[test]
     fn rejects_invalid_imports_before_execution() -> Result<()> {
@@ -324,7 +431,16 @@ mod tests {
     fn real_worker_keeps_state_and_answers_gas_requests() -> Result<()> {
         let file = tempfile::tempdir()?;
         let path = file.path().join("style.pyla");
-        let body = "persistent_data['count'] = persistent_data.get('count', 0) + 1\n\
+        let body = "assert options.get('example') == 7\n\
+                    assert is_safe_landing((1200,540)) and not is_safe_landing((-10,540))\n\
+                    assert escape_poison_gas() is None\n\
+                    assert move_towards((1200,540))[0] > 0\n\
+                    assert find_path((1200,540))[-1] == (1200,540)\n\
+                    assert screen_point(world_point((1080,540))) == (1080,540)\n\
+                    assert find_power_cubes() == [(960.0,540.0),(480.0,540.0)]\n\
+                    assert find_ball() is None and find_boxes() == []\n\
+                    assert find_teammate_indicators() == [] and not is_in_bush((960,540))\n\
+                    persistent_data['count'] = persistent_data.get('count', 0) + 1\n\
                     movement = (persistent_data['count'], time_now())\n\
                     if is_there_poison_gas(player_data)['left'] == 0: use_super()";
         fs::write(&path, format!("{{\"name\":\"Demo\"}}\n{body}"))?;
@@ -332,13 +448,34 @@ mod tests {
         assert_eq!(imported["code"], body);
         let mut settings = Settings::parse("[[queue]]\nbrawler='Colt'")?;
         settings.pyla_styles.insert("Demo".into(), body.into());
+        settings
+            .pyla_options
+            .entry("Demo".into())
+            .or_default()
+            .insert("example".into(), json!(7));
         settings.queue[0].style = "pyla:Demo".into();
-        let objects = [Detection {
+        let player = Detection {
             label: "player",
             point: [0.5, 0.5],
             score: 1.,
             bounds: [0.4, 0.35, 0.6, 0.5],
-        }];
+        };
+        let objects = [
+            player,
+            Detection {
+                label: "power_cube",
+                point: [0.25, 0.5],
+                ..player
+            },
+            Detection {
+                label: "power_cube",
+                ..player
+            },
+            Detection {
+                label: "ball",
+                ..player
+            },
+        ];
         let field = Terrain {
             w: 256,
             h: 160,

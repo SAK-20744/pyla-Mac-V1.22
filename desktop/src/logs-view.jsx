@@ -38,6 +38,8 @@ export function Logs({
   const [shownSearch, setShownSearch] = useState("");
   const [level, setLevel] = useState("all");
   const [refresh, setRefresh] = useState(0);
+  const [showDiagnostics, setShowDiagnostics] = useState(false);
+  const [diagnostics, setDiagnostics] = useState(null);
   const [rows, setRows] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -62,7 +64,7 @@ export function Logs({
     if (minimized) return;
     let current = true;
     let timer;
-    const query = JSON.stringify([search, level, before, locale]);
+    const query = JSON.stringify([search, level, before, locale, showDiagnostics]);
     const cached = loaded.current?.query === query;
     const refreshing = cached && loaded.current.refresh !== refresh;
     if (cached && !follow && !refreshing) {
@@ -81,12 +83,14 @@ export function Logs({
           before,
           revision,
           include_id: true,
+          diagnostics: showDiagnostics,
         });
         if (current) {
           revision = result.revision;
           loaded.current = { query, revision, refresh };
           if (result.rows) {
             setRows(result.rows);
+            setDiagnostics(result.diagnostics ?? null);
             setShownSearch(search.trim());
             setOlder(result.older ?? null);
           }
@@ -114,7 +118,7 @@ export function Logs({
       current = false;
       clearTimeout(timer);
     };
-  }, [request, search, level, before, refresh, follow, live, minimized, locale]);
+  }, [request, search, level, before, refresh, follow, live, minimized, locale, showDiagnostics]);
 
   useLayoutEffect(() => {
     if (loading) return;
@@ -156,11 +160,26 @@ export function Logs({
           <Button variant="ghost-muted" disabled={busy} onClick={openRecordings}>
             <FolderOpen aria-hidden="true" /> {t("Recordings folder")}
           </Button>
+          <Button variant="outline" aria-expanded={showDiagnostics}
+            onClick={() => setShowDiagnostics(value => !value)}>Session diagnostics</Button>
           {!emptyLog && <Button variant="outline" disabled={busy} onClick={exportLogs}>
             <Download aria-hidden="true" /> {t("Export logs")}
           </Button>}
         </div>
       </header>
+      {showDiagnostics && <section className="run-diagnostics" aria-label="Latest session">
+        <strong>Latest session · all retained events</strong>
+        {loading ? <p>Reading events…</p> : !diagnostics?.events ? <p>No session data available.</p> : <>
+          <p>{diagnostics.events} events · {diagnostics.completed_matches} result messages · {diagnostics.trophy_read_errors} trophy read errors · {diagnostics.busy_seconds} seconds with 4+ events</p>
+          {Object.keys(diagnostics.rank_results).length > 0 && <p>{Object.entries(diagnostics.rank_results).map(([rank, n]) => rank + " × " + n).join(" · ")}</p>}
+          <details>
+            <summary>Recognition and frequent transitions</summary>
+            <p>{Object.entries(diagnostics.recognition_statuses).map(([state,n]) => state + " × " + n).join(" · ")}</p>
+            {diagnostics.transitions.map(({from, to, count}, i) => <div key={i}>{from} → {to} × {count}</div>)}
+            <p>Repeated messages alone do not establish detection failures.</p>
+          </details>
+        </>}
+      </section>}
       <div className="console-filters">
         <SearchField
           inputRef={searchField}

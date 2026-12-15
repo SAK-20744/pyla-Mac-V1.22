@@ -18,6 +18,34 @@ const fn wall(id: u8) -> bool {
 
 impl Terrain {
     pub fn clear(&self, from: Point, to: Point, contact: bool) -> bool {
+        self.trace(from, to, |id| {
+            if contact {
+                wall(id)
+            } else {
+                matches!(id, 1 | 5 | 6 | 13)
+            }
+        })
+    }
+
+    pub(crate) fn super_clear(
+        &self,
+        from: Point,
+        to: Point,
+        entry: &crate::settings::Entry,
+    ) -> bool {
+        if !entry.super_lob {
+            return self.clear(from, to, false);
+        }
+        if ["Bull", "Shelly", "Colt", "Frank", "Gene", "Maisie", "Pearl"]
+            .iter()
+            .any(|name| entry.brawler.trim().eq_ignore_ascii_case(name))
+        {
+            return self.trace(from, to, |id| matches!(id, 5 | 6));
+        }
+        true
+    }
+
+    fn trace(&self, from: Point, to: Point, blocks: impl Fn(u8) -> bool) -> bool {
         let [x, y] = cell(from, self.w, self.h);
         let [x1, y1] = cell(to, self.w, self.h);
         let (mut x, mut y) = (x as i32, y as i32);
@@ -26,11 +54,7 @@ impl Terrain {
         let (sx, sy) = ((x1 - x).signum(), (y1 - y).signum());
         let blocked = |x: i32, y: i32| {
             let id = self.data[y as usize * self.w + x as usize];
-            if contact {
-                wall(id)
-            } else {
-                matches!(id, 1 | 5 | 6 | 13)
-            }
+            blocks(id)
         };
         let mut crossing = dy - dx;
         while x != x1 || y != y1 {
@@ -75,6 +99,9 @@ const TABLE: [Tile; 256] = {
         }
         i += 1;
     }
+    // Portal exits aren't paired in the mask. Prefer a short detour.
+    table[8].cost = 5.;
+    table[10].cost = 0.8;
     table[11].cost = 2.;
     table[12].cost = 8.;
     table[255].cost = 3.;
@@ -154,11 +181,38 @@ pub(super) struct Reduction {
     row: Vec<Tile>,
     tiles: Vec<Tile>,
     costs: Vec<f32>,
+    water_cache: Option<(Terrain, Terrain)>,
     last: Option<Terrain>,
     grid: Option<Arc<Grid>>,
 }
 
 impl Reduction {
+    // Share the same passability rules between route costs and direct steering.
+    // Keep the detector's mask intact for other brawlers and vision diagnostics.
+    pub fn movement_mask(&mut self, mask: &Terrain, brawler: &str) -> Terrain {
+        if !["Alli", "Angelo", "Eve", "Juju", "Shade", "Wendy"]
+            .iter()
+            .any(|name| brawler.trim().eq_ignore_ascii_case(name))
+        {
+            self.water_cache = None;
+            return mask.clone();
+        }
+        if let Some((source, mapped)) = &self.water_cache
+            && source.w == mask.w
+            && source.h == mask.h
+            && Arc::ptr_eq(&source.data, &mask.data)
+        {
+            return mapped.clone();
+        }
+        let mut mapped = mask.clone();
+        if mask.data.contains(&4) {
+            let cells = mask.data.iter().map(|&id| if id == 4 { 0 } else { id });
+            mapped.data = Arc::new(cells.collect());
+        }
+        self.water_cache = Some((mask.clone(), mapped.clone()));
+        mapped
+    }
+
     pub fn grid(&mut self, terrain: &Terrain, ratio: f64, avoid_gas: bool) -> Arc<Grid> {
         let w = ((40. * ratio).round_ties_even() as usize).clamp(12, 1024);
         let dimensions = [terrain.w, terrain.h, w];
@@ -205,6 +259,11 @@ impl Reduction {
         let grid = Arc::new(Grid {
             w,
             h: HEIGHT,
+            fastest: if self.costs.iter().any(|&v| v > 0. && v < 1.) {
+                0.8
+            } else {
+                1.
+            },
             costs: self.costs.clone(),
             clearance,
         });
@@ -260,16 +319,22 @@ impl Reduction {
             *cost = if blocked {
                 0.
             } else {
-                self.tiles[i].cost.max(1.)
+                let value = self.tiles[i].cost;
+                if value < 0.98 {
+                    value.max(0.8)
+                } else {
+                    value.max(1.)
+                }
             };
         }
     }
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(super) struct Grid {
     pub w: usize,
     pub h: usize,
+    pub fastest: f32,
     pub costs: Vec<f32>,
     pub clearance: Vec<u8>,
 }
@@ -283,6 +348,9 @@ impl Grid {
     }
     pub fn cost(&self, p: Cell) -> f32 {
         self.costs[self.index(p)]
+    }
+    pub fn safe_ground(&self, p: Cell) -> bool {
+        (0.8..=1.0001).contains(&self.cost(p))
     }
     pub fn center(&self, [x, y]: Cell) -> Point {
         [
@@ -307,6 +375,33 @@ impl Grid {
 mod tests {
     use super::*;
     #[test]
+    fn hover_crosses_water_but_still_respects_walls() {
+        let mut mask = Terrain {
+            w: 40,
+            h: 40,
+            data: Arc::new(vec![0; 1600]),
+        };
+        for row in Arc::make_mut(&mut mask.data).as_chunks_mut::<40>().0 {
+            row[20] = 4;
+            row[35] = 1;
+            row[39] = 14;
+        }
+        let mut cache = Reduction::default();
+        let eve = cache.movement_mask(&mask, "Eve");
+        for name in ["alli", "Angelo", "eve", "Juju", "Shade", "Wendy"] {
+            let reused = cache.movement_mask(&mask, name);
+            assert!(Arc::ptr_eq(&eve.data, &reused.data));
+        }
+        assert_eq!(eve.data[39], 14);
+        assert!(eve.clear([0.25, 0.5], [0.75, 0.5], true));
+        assert!(!eve.clear([0.25, 0.5], [0.95, 0.5], true));
+        assert_eq!(cache.grid(&eve, 1., false).cost([20, 20]), 1.);
+        let spike = cache.movement_mask(&mask, "Spike");
+        assert!(!spike.clear([0.25, 0.5], [0.75, 0.5], true));
+        assert_eq!(cache.grid(&spike, 1., false).cost([20, 20]), 0.);
+    }
+
+    #[test]
     fn corner_and_water() {
         let mut m = Terrain {
             w: 2,
@@ -318,6 +413,23 @@ mod tests {
         assert!(m.clear([0., 0.], [1., 1.], false));
         assert!(!m.clear([0., 0.], [1., 1.], true));
     }
+    #[test]
+    fn terrain_costs_prefer_speed_and_discourage_unknown_exits() {
+        let mut data = vec![0; 1600];
+        data[1..4].copy_from_slice(&[10, 11, 8]);
+        let mask = Terrain {
+            w: 40,
+            h: 40,
+            data: Arc::new(data),
+        };
+        let grid = Reduction::default().grid(&mask, 1., false);
+        assert!(grid.safe_ground([1, 0]));
+        assert!(grid.cost([1, 0]) < grid.cost([0, 0]));
+        assert_eq!(grid.cost([2, 0]), 2.);
+        assert!(!grid.safe_ground([3, 0]));
+        assert!(grid.cost([3, 0]) > grid.cost([2, 0]));
+    }
+
     #[test]
     fn footprints_and_reuse() {
         let mut mask = Terrain {

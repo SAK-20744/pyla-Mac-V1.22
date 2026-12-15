@@ -66,7 +66,7 @@ impl Search {
             clearance.clamp(1, super::gas::MARGIN + 1)
         };
         let walkable = |i: usize| {
-            grid.costs[i] >= 1. && (grid.clearance.is_empty() || grid.clearance[i] >= minimum)
+            grid.costs[i] > 0. && (grid.clearance.is_empty() || grid.clearance[i] >= minimum)
         };
         let mut min = [w, h];
         let mut max = [0, 0];
@@ -102,7 +102,7 @@ impl Search {
         let distance = |x: usize, y: usize| {
             let dx = x.abs_diff(x.clamp(min[0], max[0]));
             let dy = y.abs_diff(y.clamp(min[1], max[1]));
-            dx.max(dy) as f32 + 0.41421356 * dx.min(dy) as f32
+            grid.fastest * (dx.max(dy) as f32 + 0.41421356 * dx.min(dy) as f32)
         };
         let origin = grid.index(start);
         self.score.resize(size, f32::INFINITY);
@@ -131,7 +131,7 @@ impl Search {
                 break;
             }
             let in_gas = can_leave && grid.clearance[i] == 0;
-            let allowed = |j| walkable(j) || in_gas && grid.costs[j] >= 1.;
+            let allowed = |j| walkable(j) || in_gas && grid.costs[j] > 0.;
             if partial {
                 let d = x.abs_diff(min[0]).pow(2) + y.abs_diff(min[1]).pow(2);
                 if d < remaining {
@@ -393,6 +393,7 @@ mod tests {
         let mut grid = Grid {
             w: 4,
             h: 3,
+            fastest: 1.,
             costs: vec![1.; 12],
             clearance: Vec::new(),
         };

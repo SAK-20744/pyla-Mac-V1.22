@@ -22,6 +22,9 @@ function Report({ result }) {
     [t("Model warmup"), ms(load)],
     [t("Median inference"), ms(median)],
     [t("95th percentile"), ms(p95)],
+    ["Longest capture gap", result.longest_gap_ms == null ? t("Unavailable") : ms(result.longest_gap_ms)],
+    ["Frame budget", ms((1000 / target).toFixed(1)) + " at " + target + " FPS"],
+    ["Over budget", result.over_budget == null ? t("Unavailable") : result.over_budget + " / " + samples],
   ];
   const limit = 1000 / target;
   let note;

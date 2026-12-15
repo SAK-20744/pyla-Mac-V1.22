@@ -1,7 +1,8 @@
+mod supers;
 use crate::{
     hud,
     settings::{Controls, Point},
-    strategy::{Decision, Tick, super_target},
+    strategy::{Decision, Tick},
 };
 use anyhow::{Result, bail, ensure};
 use serde_json::{Value, json};
@@ -69,6 +70,7 @@ impl Touch for SimulatedTouch {
 
 pub struct Combat {
     points: Controls,
+    supers: supers::Supers,
     cooldowns: BTreeMap<&'static str, f64>,
     last_action: f64,
     held: Option<(f64, f64)>,
@@ -81,20 +83,17 @@ const CHARGED: [(&str, [i32; 2]); 3] = [
     ("gadget", [39, 90]),
 ];
 
-fn super_aim(tick: &Tick) -> Option<Point> {
-    super_target(
-        tick.objects,
-        tick.terrain?,
-        tick.frame.ratio(),
-        tick.entry,
-        tick.showdown,
-    )
+fn aimed_super(touch: &mut dyn Touch, start: Point, aim: Point, ratio: f64) -> Result<()> {
+    let [x, y] = start;
+    let end = [x + aim[0] * 0.09 / ratio, y + aim[1] * 0.09];
+    touch.swipe(start, end.map(|v| v.clamp(0., 1.)), 72)
 }
 
 impl Combat {
     pub fn new(points: &Controls) -> Self {
         Self {
             points: points.clone(),
+            supers: Default::default(),
             cooldowns: BTreeMap::new(),
             last_action: f64::NEG_INFINITY,
             held: None,
@@ -103,10 +102,11 @@ impl Combat {
     }
 
     pub fn active(&self) -> bool {
-        self.direction.is_some() || self.held.is_some()
+        self.direction.is_some() || self.held.is_some() || self.supers.active()
     }
 
     pub fn reset(&mut self, touch: &mut dyn Touch) -> Result<()> {
+        self.supers.reset();
         self.held = None;
         self.direction = None;
         touch.reset()
@@ -143,6 +143,17 @@ impl Combat {
         let now = tick.now;
         let entry = tick.entry;
         let attack = self.points["attack"];
+        self.supers.select(&entry.brawler);
+        if let Some(status) =
+            self.supers
+                .follow(touch, self.points["super"], tick, decision.holding_ball)?
+        {
+            if status == "super" {
+                self.last_action = now;
+                self.cooldowns.insert("super", now + self.supers.delay(2.));
+            }
+            return Ok(status);
+        }
         if let Some(actions) = &decision.script_actions {
             return self.script_actions(touch, decision, tick, actions, fresh);
         }
@@ -173,7 +184,13 @@ impl Combat {
                 self.suspend(touch)
             };
         }
-        if now - self.last_action <= 0.28 {
+        if now - self.last_action
+            <= if decision.ability == Some("attack") {
+                tick.settings.minimum_attack_delay
+            } else {
+                0.28
+            }
+        {
             return Ok(self.idle());
         }
         let mut ability = decision.ability;
@@ -185,20 +202,23 @@ impl Combat {
             {
                 continue;
             }
-            if key == "super" {
-                special = super_aim(tick);
-                if special.is_none() {
-                    continue;
-                }
-            } else if decision.ability.is_none()
-                || matches!(decision.target_label, Some("box" | "enemy_spawnable"))
+            if key != "super"
+                && (decision.ability.is_none()
+                    || matches!(decision.target_label, Some("box" | "enemy_spawnable")))
             {
                 continue;
             }
-            if hud::charged(tick.frame, self.points[key], hues) {
-                ability = Some(key);
-                break;
+            if !hud::charged(tick.frame, self.points[key], hues) {
+                continue;
             }
+            if key == "super" {
+                special = self.supers.aim(tick);
+                if special.is_none() {
+                    continue;
+                }
+            }
+            ability = Some(key);
+            break;
         }
         if !fresh() {
             return self.suspend(touch);
@@ -223,21 +243,25 @@ impl Combat {
             self.held = Some((now, now));
             return Ok("Charging attack");
         }
-        let aim = match ability {
-            "super" => special,
-            "attack" | "pass" => decision.aim,
-            _ => None,
-        };
-        touch.tap(
-            if ability == "pass" {
-                attack
-            } else {
-                self.points[ability]
-            },
-            aim,
-        )?;
-        if !matches!(ability, "attack" | "pass") {
-            self.cooldowns.insert(ability, now + 2.);
+        if ability == "super" {
+            let Some(aim) = special else {
+                return Ok(self.idle());
+            };
+            self.supers.cast(touch, self.points[ability], tick, aim)?;
+        } else if matches!(ability, "attack" | "pass" | "shoot") {
+            touch.tap(attack, decision.aim)?;
+        } else {
+            touch.tap(self.points[ability], None)?;
+        }
+        if !matches!(ability, "attack" | "pass" | "shoot") {
+            self.cooldowns.insert(
+                ability,
+                now + if ability == "super" {
+                    self.supers.delay(2.)
+                } else {
+                    2.
+                },
+            );
         }
         self.last_action = now;
         if fresh() {
@@ -257,7 +281,8 @@ impl Combat {
     ) -> Result<&'static str> {
         let now = tick.now;
         let mut result = self.idle();
-        for action in actions {
+        for (index, action) in actions.iter().enumerate() {
+            let explicit = decision.script_aims.get(index).copied().flatten();
             if !fresh() {
                 return self.suspend(touch);
             }
@@ -274,7 +299,10 @@ impl Combat {
                         touch.supports_hold(),
                         "This playstyle needs multitouch for charged attacks."
                     );
-                    let aim = decision.aim.or(decision.direction).unwrap_or([0., -1.]);
+                    let aim = explicit
+                        .or(decision.aim)
+                        .or(decision.direction)
+                        .unwrap_or([0., -1.]);
                     if touch.hold(self.points["attack"], aim)? {
                         self.held = Some((self.held.map_or(now, |(t, _)| t), now));
                         result = "Charging attack";
@@ -296,14 +324,33 @@ impl Combat {
                     if self.cooldowns.get(key).is_some_and(|&until| now < until) {
                         continue;
                     }
-                    let aim = match key {
-                        "super" => super_aim(tick),
-                        "attack" => decision.aim,
-                        _ => None,
+                    if key == "super" {
+                        if decision.holding_ball {
+                            continue;
+                        }
+                        let length = decision.script_lengths.get(index).copied().flatten();
+                        let Some(dir) = self.supers.scripted(tick, explicit, length) else {
+                            continue;
+                        };
+                        self.supers.cast(touch, self.points[key], tick, dir)?;
+                        self.cooldowns.insert(key, now + self.supers.delay(0.8));
+                        result = key;
+                        break;
+                    }
+                    let aim = if key == "attack" {
+                        explicit.or(decision.aim)
+                    } else {
+                        explicit
                     };
                     touch.tap(self.points[key], aim)?;
-                    self.cooldowns
-                        .insert(key, now + if key == "attack" { 0.28 } else { 0.8 });
+                    self.cooldowns.insert(
+                        key,
+                        now + if key == "attack" {
+                            tick.settings.minimum_attack_delay
+                        } else {
+                            0.8
+                        },
+                    );
                     result = key;
                 }
             }

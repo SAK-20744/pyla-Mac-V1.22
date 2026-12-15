@@ -474,6 +474,17 @@ mod tests {
                 assert_eq!(model.pose.current.bytes.capacity(), 0);
                 assert_eq!(model.pose.previous.bytes.capacity(), 0);
             }
+            let strict = Settings {
+                objective_confidence: Some(0.999),
+                ..settings
+            };
+            let mut model =
+                Vision::with_models(&paths, Some(temp.path()), &runtime, &strict, false)?;
+            let (objects, _) = model.analyze(&source, 0.7, true, None)?;
+            assert_eq!(
+                objects.iter().map(|o| o.label).collect::<Vec<_>>(),
+                ["player"]
+            );
         }
         Ok(())
     }

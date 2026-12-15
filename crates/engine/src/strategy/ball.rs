@@ -1,0 +1,222 @@
+// Goal geometry is estimated only during possession. Keep image detection
+// separate from lane selection so another mode can supply its own goal.
+use super::{Decision, Frame, Point, Scene, Tick, perception, unit};
+
+#[derive(Clone, Copy)]
+struct Mouth {
+    center: Point,
+    width: f64,
+}
+
+// The opponent's goal in the recorded arena has a pale upward chevron
+// between two red strips. Sample in units of a 360px-high viewport, from
+// the carrier toward the top, so the front row wins over the spawn row.
+fn detect(frame: &Frame, player_y: f64) -> Option<Mouth> {
+    let h = frame.h;
+    let w = frame.w;
+    if h < 120 || w < h {
+        return None;
+    }
+    let px = |n: usize| (n * h + 180) / 360;
+    // Each search row spans two pixels. The mouth is ten pixels below it.
+    let bottom = (player_y * 180. - 5.).ceil() as usize;
+    for row in (10..bottom.min(88)).rev() {
+        let y = px(row * 2);
+        for shift in [8, 6, 10, 4, 12, 2, 14, 0, 16] {
+            let x = w / 2 + px(shift) - px(8);
+            let sample = |dx: usize, sy: usize| {
+                let i = 3 * (x + px(dx) - px(18));
+                let line = frame.row(sy);
+                [line[i + 2] as i32, line[i + 1] as i32, line[i] as i32]
+            };
+            let mut light = 0usize;
+            for dx in (0usize..=36).step_by(6) {
+                let [r, g, b] = sample(dx, y + px(dx.abs_diff(18) / 3));
+                if r >= 142 && g >= 105 && g < b + 100 && b >= 40 && r > b + 25 && r >= g + 10 {
+                    light += 1;
+                }
+            }
+            if light < 4 {
+                continue;
+            }
+            let mut red = 0;
+            for sy in [y - px(13), y + px(13)] {
+                for dx in (0..=36).step_by(9) {
+                    let [r, g, b] = sample(dx, sy);
+                    if r >= 88 && r >= g + 40 && r >= b + 26 && g <= 105 {
+                        red += 1;
+                    }
+                }
+            }
+            if red >= 6 && light + red >= 12 + shift.abs_diff(8).div_ceil(4) {
+                return Some(Mouth {
+                    center: [x as f64 / w as f64, (y + px(10)) as f64 / h as f64],
+                    width: 0.15 * h as f64 / w as f64,
+                });
+            }
+        }
+    }
+    None
+}
+
+fn open(scene: &Scene, goal: Point) -> bool {
+    let [dx, dy] = scene.offset(goal);
+    let length = dx.hypot(dy);
+    if dy >= 0. || !scene.mask.clear(scene.player.point, goal, true) {
+        return false;
+    }
+    !scene.objects.iter().any(|o| {
+        if !matches!(o.label, "enemy" | "enemy_spawnable") {
+            return false;
+        }
+        let [x, y] = scene.offset(o.point);
+        let along = (x * dx + y * dy) / length;
+        along > 0. && along < length + 0.02 && (x * dy - y * dx).abs() < 0.055 * length
+    })
+}
+
+pub(super) enum Play {
+    Carry(Point),
+    Shoot(Point),
+    Regular,
+}
+
+fn choose(scene: &Scene, mouth: Mouth, healthy: bool) -> Play {
+    let [x, y] = mouth.center;
+    let mut carry = None;
+    for side in [0., -0.32, 0.32] {
+        let p = [x + mouth.width * side, y];
+        if !open(scene, p) {
+            continue;
+        }
+        let d = scene.distance(p);
+        if d < 0.07 || healthy && d < 0.14 {
+            return Play::Carry(p);
+        }
+        if d <= 0.32 {
+            return Play::Shoot(p);
+        }
+        carry.get_or_insert(p);
+    }
+    if let Some(p) = carry
+        && (healthy || scene.distance(p) < 0.4)
+    {
+        return Play::Carry(p);
+    }
+    Play::Regular
+}
+
+pub(super) fn play(scene: &Scene, tick: &Tick) -> Play {
+    let [x, y] = scene.player.point;
+    let Some(mouth) = detect(tick.frame, y) else {
+        return Play::Regular;
+    };
+    let healthy = tick.settings.read_badges
+        && perception::health(tick.frame, [x * scene.ratio, y]).is_some_and(|hp| hp >= 0.65);
+    choose(scene, mouth, healthy)
+}
+
+pub(super) fn shot(scene: &Scene, p: Point) -> Decision {
+    Decision {
+        reason: "Shooting at goal".into(),
+        aim: unit(scene.offset(p)),
+        ability: Some("shoot"),
+        target_label: Some("goal"),
+        holding_ball: true,
+        ..Default::default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::vision::{Detection, Terrain};
+    use std::sync::Arc;
+
+    fn actor(label: &'static str, x: f64, y: f64) -> Detection {
+        Detection {
+            label,
+            point: [x, y],
+            score: 1.,
+            bounds: [0.; 4],
+        }
+    }
+
+    #[test]
+    fn distinguish_goal_from_a_red_wall_and_scoreboard() -> anyhow::Result<()> {
+        let mut pixels = vec![0; 640 * 360 * 3];
+        for y in [87, 113] {
+            for x in 300..=340 {
+                pixels[(y * 640 + x) * 3 + 2] = 200;
+            }
+        }
+        let wall = Frame::bgr(640, 360, pixels.clone())?;
+        assert!(detect(&wall, 0.5).is_none());
+        for x in 302usize..=338 {
+            let y = 100 + x.abs_diff(320) / 3;
+            let i = (y * 640 + x) * 3;
+            pixels[i..i + 3].copy_from_slice(&[70, 135, 180]);
+        }
+        let frame = Frame::bgr(640, 360, pixels)?;
+        assert!(detect(&frame, 0.2).is_none());
+        let goal = detect(&frame, 0.5).unwrap();
+        assert_eq!(goal.center, [0.5, 110. / 360.]);
+        Ok(())
+    }
+
+    #[test]
+    fn walk_close_with_health_shoot_early_and_avoid_a_keeper() {
+        let mask = Terrain {
+            w: 100,
+            h: 100,
+            data: Arc::new(vec![0; 10000]),
+        };
+        let player = actor("player", 0.5, 0.5);
+        let mut scene = Scene {
+            objects: &[],
+            player: &player,
+            mask: &mask,
+            ratio: 1.,
+        };
+        let mut mouth = Mouth {
+            center: [0.5, 0.38],
+            width: 0.36,
+        };
+        assert!(matches!(choose(&scene, mouth, true), Play::Carry(_)));
+        assert!(matches!(choose(&scene, mouth, false), Play::Shoot(_)));
+        mouth.center[1] = 0.25;
+        let keeper = [actor("enemy", 0.5, 0.3)];
+        scene.objects = &keeper;
+        assert!(matches!(choose(&scene, mouth, true), Play::Shoot([x, _]) if x < 0.5));
+        let wall = Terrain {
+            data: Arc::new(vec![1; 10000]),
+            ..mask.clone()
+        };
+        scene.mask = &wall;
+        assert!(matches!(choose(&scene, mouth, true), Play::Regular));
+    }
+
+    #[test]
+    fn pass_requires_forward_progress_even_when_the_rear_ally_is_safer() {
+        let mask = Terrain {
+            w: 100,
+            h: 100,
+            data: Arc::new(vec![0; 10000]),
+        };
+        let player = actor("player", 0.5, 0.5);
+        let objects = [
+            actor("enemy", 0.6, 0.48),
+            actor("teammate", 0.5, 0.8),
+            actor("teammate", 0.5, 0.27),
+        ];
+        let mut scene = Scene {
+            objects: &objects[..2],
+            player: &player,
+            mask: &mask,
+            ratio: 1.,
+        };
+        assert!(scene.pass().is_none());
+        scene.objects = &objects;
+        assert_eq!(scene.pass(), Some([0., -1.]));
+    }
+}

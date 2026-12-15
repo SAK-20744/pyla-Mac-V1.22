@@ -116,7 +116,7 @@ impl Default for Entry {
             wins: 0,
             trophies: 0,
             abilities: ABILITIES.map(String::from).into(),
-            projectile_speed: 0.,
+            projectile_speed: 0.6,
             lob: false,
             super_reach: 0.43,
             super_lob: false,
@@ -181,6 +181,8 @@ pub struct Settings {
     pub menu_fps: u32,
     pub minutes: f64,
     pub confidence: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub objective_confidence: Option<f64>,
     pub max_frame_age: f64,
     pub controls: Controls,
     pub queue: Vec<Entry>,
@@ -206,7 +208,15 @@ pub struct Settings {
     pub resume_queue: bool,
     pub player_tag: String,
     pub game_mode: String,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub pyla_options: BTreeMap<String, BTreeMap<String, serde_json::Value>>,
     pub pyla_styles: BTreeMap<String, String>,
+    pub projectile_dodge: bool,
+    pub read_badges: bool,
+    pub camera_tracking: bool,
+    pub aim_delay_ms: u32,
+    pub minimum_attack_delay: f64,
+    pub smooth_movement: bool,
     pub custom_priorities: [String; 5],
     #[serde(skip_serializing_if = "Option::is_none")]
     pub default_playstyle: Option<String>,
@@ -223,6 +233,7 @@ impl Default for Settings {
             menu_fps: 4,
             minutes: 0.,
             confidence: 0.7,
+            objective_confidence: None,
             max_frame_age: 0.7,
             controls: BUTTONS.map(String::from).into_iter().zip(POINTS).collect(),
             queue: vec![Entry::default()],
@@ -248,7 +259,14 @@ impl Default for Settings {
             resume_queue: false,
             player_tag: String::new(),
             game_mode: "auto".into(),
+            pyla_options: BTreeMap::new(),
             pyla_styles: BTreeMap::new(),
+            projectile_dodge: false,
+            read_badges: true,
+            camera_tracking: true,
+            aim_delay_ms: 0,
+            minimum_attack_delay: 0.28,
+            smooth_movement: true,
             custom_priorities: PRIORITIES.map(String::from),
             default_playstyle: None,
             brawler_playstyles: BTreeMap::new(),
@@ -335,10 +353,31 @@ impl Settings {
 
     fn normalize(&mut self) -> Result<()> {
         ensure!(
+            self.aim_delay_ms <= 250
+                && self.minimum_attack_delay.is_finite()
+                && (0.0..=10.).contains(&self.minimum_attack_delay),
+            "Invalid combat timing"
+        );
+        ensure!(
             PRIORITIES
                 .iter()
                 .all(|p| self.custom_priorities.iter().any(|a| a == p)),
             "Custom playstyle priorities must contain each action once"
+        );
+        ensure!(
+            self.pyla_options.len() <= 32
+                && self.pyla_options.iter().all(|(name, opts)| {
+                    name.len() <= 320
+                        && opts.len() <= 64
+                        && opts.iter().all(|(key, v)| {
+                            !key.is_empty()
+                                && key.len() <= 80
+                                && (v.is_boolean()
+                                    || v.is_number()
+                                    || v.as_str().is_some_and(|s| s.len() <= 256))
+                        })
+                }),
+            "Invalid playstyle options"
         );
         ensure!(
             self.pyla_styles.len() <= 32
@@ -413,7 +452,8 @@ impl Settings {
             self.minutes.is_finite()
                 && self.minutes >= 0.
                 && self.confidence > 0.
-                && self.confidence < 1.,
+                && self.confidence < 1.
+                && self.objective_confidence.is_none_or(|v| v > 0. && v < 1.),
             "Invalid duration or confidence threshold"
         );
         ensure!(
@@ -680,9 +720,24 @@ wins = 5
     fn every_catalog_entry_can_round_trip_and_keep_individual_defaults() -> Result<()> {
         for row in CATALOG.values() {
             let s = Settings::parse(&format!("[[queue]]\nbrawler={}", row["name"]))?;
+            assert!(s.queue[0].projectile_speed > 0.);
             assert_eq!(s.queue[0].matches, 0);
             assert_eq!(s.queue[0].abilities, ABILITIES);
             assert_eq!(s, Settings::parse(&s.save(None)?)?);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn prediction_defaults_respect_explicit_speed_and_opt_out() -> Result<()> {
+        let pam = "[[queue]]\nbrawler='Pam'";
+        assert_eq!(Settings::parse("")?.queue[0].projectile_speed, 0.6);
+        assert_eq!(Settings::parse(pam)?.queue[0].projectile_speed, 0.688333);
+        for speed in [0., 0.48] {
+            let raw = format!("{pam}\nprojectile_speed={speed}");
+            let settings = Settings::parse(&raw)?;
+            assert_eq!(settings.queue[0].projectile_speed, speed);
+            assert_eq!(Settings::parse(&settings.save(None)?)?, settings);
         }
         Ok(())
     }

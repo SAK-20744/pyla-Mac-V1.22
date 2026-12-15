@@ -29,7 +29,7 @@ const trioShowdown = "trio_showdown";
 const defaultAbilities = ["super", "gadget", "hypercharge"];
 const defaultEntry = {
   brawler: "", style: "balanced", matches: 0, wins: 0, trophies: 0,
-  reach: 0.43, super_reach: 0.43, retreat_range: 0, projectile_speed: 0, hold_seconds: 0,
+  reach: 0.43, super_reach: 0.43, retreat_range: 0, projectile_speed: 0.6, hold_seconds: 0,
   lob: false, super_lob: false, manual_selection: false, abilities: defaultAbilities,
 };
 
@@ -541,6 +541,15 @@ function QueueEditor({ editing, entry, rows, doc, setProfile, edit, move, remove
           ))}
         </div>
 
+        {entry.projectile_speed !== undefined && (
+          <Button
+            variant="ghost-muted"
+            size="sm"
+            onClick={() => field("projectile_speed", undefined)}
+          >
+            Restore default speed ({preset?.projectile_speed ?? defaultEntry.projectile_speed})
+          </Button>
+        )}
         <p className="hint">
           {t("Range uses screen heights. Speed uses screen heights per second. Zero speed disables aim prediction.")}
         </p>

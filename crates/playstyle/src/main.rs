@@ -15,7 +15,7 @@ static ALLOC: monty_alloc::LimitedAllocator = monty_alloc::LimitedAllocator;
 
 const LIMIT: usize = 4 * 1024 * 1024;
 const MAX_STATE: usize = 64 * 1024;
-const NAMES: [&str; 18] = [
+const NAMES: [&str; 25] = [
     "width",
     "brawler",
     "brawlers_info",
@@ -33,7 +33,14 @@ const NAMES: [&str; 18] = [
     "is_super_ready",
     "is_hypercharge_ready",
     "is_gadget_ready",
+    "frame_received_at",
+    "objective_points",
     "gas_counts",
+    "navigation",
+    "ground",
+    "style_options",
+    "tile_units",
+    "observations",
 ];
 const ACTIONS: [&str; 6] = [
     "attack",
@@ -129,7 +136,7 @@ impl Program {
             "Invalid playstyle length"
         );
         let code = format!(
-            "{}\n{}\n(movement, actions, persistent_data)",
+            "{}\n{}\n((0,0) if movement is None else movement, actions, persistent_data, action_aims)",
             include_str!("helpers.pyla"),
             source
         );
@@ -153,7 +160,7 @@ impl Program {
     fn execute(
         &mut self,
         context: &Value,
-        mut gas: impl FnMut(f64, f64) -> Result<Value>,
+        mut request: impl FnMut(Value) -> Result<Value>,
     ) -> Result<Value> {
         let now = context["now"].as_f64().context("Missing time")?;
         if let Some(terrain) = context.get("terrain") {
@@ -168,6 +175,7 @@ impl Program {
                 "persistent_data" => self.state.clone(),
                 "last_movement" => Object::tuple(self.movement.map(Object::float)),
                 "last_movement_change_time" => Object::float(self.changed),
+                "navigation" => Object::function("navigation", None),
                 "gas_counts" => Object::function("gas_counts", None),
                 _ => value(&context[name]),
             })
@@ -203,7 +211,20 @@ impl Program {
                 RunProgress::FunctionCall(call) if call.function_name == "gas_counts" => {
                     let a = finite(call.args.arg(0).context("Missing gas threshold")?)?;
                     let b = finite(call.args.arg(1).context("Missing gas radius")?)?;
-                    call.resume(value(&gas(a, b)?), PrintWriter::Disabled)
+                    call.resume(
+                        value(&request(json!({"gas":[a,b]}))?),
+                        PrintWriter::Disabled,
+                    )
+                }
+                RunProgress::FunctionCall(call) if call.function_name == "navigation" => {
+                    let mut args = [0.; 6];
+                    for (i, v) in args.iter_mut().enumerate() {
+                        *v = finite(call.args.arg(i).context("Missing navigation argument")?)?;
+                    }
+                    call.resume(value(&request(json!({"nav":args}))?), PrintWriter::Disabled)
+                }
+                RunProgress::FunctionCall(call) => {
+                    bail!("Unsupported playstyle function: {}", call.function_name)
                 }
                 _ => bail!("Playstyle requested an unsupported operation"),
             };
@@ -213,7 +234,7 @@ impl Program {
 
     fn output(&mut self, out: Object, now: f64) -> Result<Value> {
         let parts = out.as_ref().items().context("Invalid output")?;
-        let [movement, actions, state] = parts.as_slice() else {
+        let [movement, actions, state, aims] = parts.as_slice() else {
             bail!("Invalid output")
         };
         let coords = movement.items().context("Invalid movement")?;
@@ -239,7 +260,30 @@ impl Program {
             self.movement = movement;
         }
         self.state = (*state).to_owned();
-        Ok(json!({"movement":movement,"actions":actions}))
+        let mut out = json!({"movement":movement,"actions":actions});
+        let pairs = aims.items().context("Invalid aim list")?;
+        ensure!(pairs.len() <= 128, "Too many aims");
+        if !pairs.is_empty() {
+            let mut directions = vec![None; actions.len()];
+            let mut lengths = vec![None; actions.len()];
+            for pair in pairs {
+                let values = pair.items().context("Invalid aim")?;
+                let [idx, x, y] = values.as_slice() else {
+                    bail!("Invalid aim")
+                };
+                let i = finite(*idx)? as usize;
+                let (x, y) = (finite(*x)?, finite(*y)?);
+                let length = x.hypot(y);
+                if length > 0. && length.is_finite() {
+                    *directions.get_mut(i).context("Invalid action index")? =
+                        Some([x / length, y / length]);
+                    lengths[i] = Some(length);
+                }
+            }
+            out["aims"] = json!(directions);
+            out["aim_lengths"] = json!(lengths);
+        }
+        Ok(out)
     }
 }
 
@@ -269,8 +313,8 @@ fn run(input: &mut impl BufRead, out: &mut impl Write) -> Result<()> {
         .map_err(anyhow::Error::msg)?;
     send(out, &Value::Bool(true))?;
     while let Some(context) = read(input)? {
-        let result = program.execute(&context, |threshold, radius| {
-            send(out, &json!({"gas":[threshold,radius]}))?;
+        let result = program.execute(&context, |query| {
+            send(out, &query)?;
             read(input)?.context("Missing gas sample")
         })?;
         send(out, &result)?;
@@ -317,6 +361,19 @@ mod tests {
     }
 
     #[test]
+    fn legacy_walls_and_frame_age() -> Result<()> {
+        let mut script = Program::new(
+            "assert len(globals()) == 1\nmovement = (len(globals().get('walls_list', [])), time.perf_counter() - frame_received_at)",
+        )?;
+        let mut frame = context();
+        frame["frame_received_at"] = json!(42.25);
+        frame["terrain"] = json!({"walls":[[1,2,3,4]],"bushes":[]});
+        let result = script.execute(&frame, |_| unreachable!())?;
+        assert_eq!(result["movement"], json!([1.0, 0.25]));
+        Ok(())
+    }
+
+    #[test]
     fn state_clock_and_gas() {
         let mut script = Program::new(
             "persistent_data['count'] = persistent_data.get('count', 0) + 1\n\
@@ -326,8 +383,8 @@ mod tests {
         .unwrap();
         for n in 1..=3 {
             let result = script
-                .execute(&context(), |threshold, radius| {
-                    assert_eq!((threshold, radius), (7000., 1.5));
+                .execute(&context(), |query| {
+                    assert_eq!(query["gas"], json!([7000., 1.5]));
                     Ok(json!({"left":12}))
                 })
                 .unwrap();
@@ -344,13 +401,27 @@ mod tests {
         let mut frame = context();
         frame["terrain"] = json!({"walls":[[1,2,3,4]],"bushes":[[0,0,1,1],[4,4,5,5]]});
         for input in [frame, context()] {
-            let result = script.execute(&input, |_, _| unreachable!())?;
+            let result = script.execute(&input, |_| unreachable!())?;
             assert_eq!(result["movement"], json!([1., 2.]));
         }
         let mut empty = context();
         empty["terrain"] = json!({"walls":[],"bushes":[]});
-        let result = script.execute(&empty, |_, _| unreachable!())?;
+        let result = script.execute(&empty, |_| unreachable!())?;
         assert_eq!(result["movement"], json!([0., 0.]));
+        Ok(())
+    }
+
+    #[test]
+    fn aimed_actions_are_independent_and_normalized() -> Result<()> {
+        let mut script = Program::new(
+            "attack(x=3,y=4,relative=True)\nuse_super(x=960,y=510)\nuse_gadget()\nmovement=None",
+        )?;
+        let mut input = context();
+        input["ground"] = json!([960, 540]);
+        let out = script.execute(&input, |_| unreachable!())?;
+        assert_eq!(out["aim_lengths"], json!([5., 30., null]));
+        assert_eq!(out["aims"], json!([[0.6, 0.8], [0., -1.], null]));
+        assert_eq!(out["movement"], json!([0., 0.]));
         Ok(())
     }
 
@@ -365,7 +436,7 @@ mod tests {
             assert!(
                 Program::new(script)
                     .unwrap()
-                    .execute(&context(), |_, _| unreachable!())
+                    .execute(&context(), |_| unreachable!())
                     .is_err()
             );
         }

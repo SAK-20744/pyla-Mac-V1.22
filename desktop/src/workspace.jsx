@@ -263,6 +263,24 @@ export function SettingsPanel({
           </div>
         )}
         <Disclosure title={t("Advanced performance")}>
+          {[
+            ["camera_tracking", "Compensate for camera movement", true],
+            ["read_badges", "Read health bars and Showdown ammo", true],
+            ["projectile_dodge", "Experimental red projectile tracking and dodging", false],
+          ].map(([key, label, fallback]) => (
+            <label key={key} className="checkbox-label">
+              <Checkbox checked={doc[key] ?? fallback} onCheckedChange={value => update(key, value)} />
+              {label}
+            </label>
+          ))}
+          {number("aim_delay_ms", "Extra aim delay (ms)", 0, { min: 0, max: 250 })}
+          {number("minimum_attack_delay", "Minimum attack delay (s)", 0.28,
+            { min: 0, max: 10, step: 0.01 })}
+          <label className="checkbox-label">
+            <Checkbox checked={doc.smooth_movement !== false}
+              onCheckedChange={(checked) => update("smooth_movement", checked)} />
+            Smooth movement (360° steering on clear paths)
+          </label>
           {((doc.provider ?? "auto") === "auto"
             ? installed?.some(key => key === "cuda" || key === "dml")
             : ["cuda", "dml"].includes(doc.provider)) && (
@@ -288,6 +306,11 @@ export function SettingsPanel({
             {number("menu_fps", t("Menu FPS"), 4, { min: 1, max: 10 })}
             {number("ocr_threads", t("Menu OCR threads"), 2, { min: 1, max: 3 })}
             {number("confidence", t("Detection confidence"), 0.7, {
+              min: 0.01,
+              max: 0.99,
+              step: 0.01,
+            })}
+            {number("objective_confidence", "Objective confidence", doc.confidence ?? 0.7, {
               min: 0.01,
               max: 0.99,
               step: 0.01,

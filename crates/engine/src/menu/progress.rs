@@ -305,19 +305,19 @@ impl<R: Recognition> Menu<R> {
         let can_repeat = self
             .rematch
             .is_some_and(|(entry, _)| entry == self.matches.progress.index)
-            && now - lobby.at >= if result { 3. } else { 1.2 };
-        let again = if can_repeat && self.rematch.is_some_and(|(_, time)| now - time <= 8.) {
-            words::find(words, &["play again", "rejouer"], [0., 0.5, 1., 1.])
+            && now - lobby.at >= 1.2;
+        let again = if can_repeat && (result || transition) {
+            lobby::again(words)
         } else {
             None
         };
-        let mut action = if can_repeat && (result || again.is_some()) {
-            let point = if result {
-                Some([1300. / 1920., 990. / 1080.])
-            } else {
-                again.map(|w| w.point)
-            };
-            lobby.action(now, "Play again after win", point)
+        let mut action = if let Some(button) = again {
+            lobby.action(now, "Play again after win", Some(button))
+        } else if can_repeat && result && now - lobby.at >= 3. {
+            let point = [1300. / 1920., 990. / 1080.];
+            lobby.action(now, "Play again after win", Some(point))
+        } else if self.rematch_started.is_some() && transition {
+            Action::status("Waiting for rematch")
         } else if result {
             if self.rematch_started.is_none() && now - lobby.at >= 3. {
                 lobby.action(now, "Dismiss results", screen.and_then(|s| s.point))
@@ -609,14 +609,14 @@ impl<R: Recognition> Menu<R> {
                 "Friendly battles do not award trophies. Use a match or win target.".into();
             return Ok(false);
         }
-        if self.in_lobby || returning {
+        let lost = self.outcome.as_deref().is_some_and(|value| !is_win(value));
+        if self.in_lobby || returning || lost {
             self.rematch = None;
         } else if self.matches.settings.play_again_on_win
             && !self.reconnecting
             && self.outcome.as_deref().is_some_and(is_win)
             && played
             && finished == self.matches.progress.index
-            && entry.trophies == 0
             && !self.waiting_for_selection()
             && self.matches.playing_requested()
         {

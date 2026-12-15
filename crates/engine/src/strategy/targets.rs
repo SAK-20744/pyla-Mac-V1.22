@@ -1,4 +1,4 @@
-use super::{norm, relative, unit};
+use super::{motion::Body, norm, relative, unit};
 use crate::{
     settings::{Entry, Point},
     vision::{Detection, Terrain},
@@ -11,7 +11,7 @@ pub fn player(objects: &[Detection]) -> Option<&Detection> {
         .min_by(|a, b| b.score.total_cmp(&a.score))
 }
 
-fn intercept(offset: Point, velocity: Point, speed: f64, reach: f64) -> Option<Point> {
+pub(super) fn intercept(offset: Point, velocity: Point, speed: f64, reach: f64) -> Option<Point> {
     let [x, y] = offset;
     let distance = norm(offset);
     if distance == 0. || speed <= 0. {
@@ -35,7 +35,15 @@ fn intercept(offset: Point, velocity: Point, speed: f64, reach: f64) -> Option<P
     if flight * speed > reach + 1e-9 {
         return None;
     }
-    Some([x + vx * flight, y + vy * flight])
+    Some(
+        Body {
+            position: offset,
+            velocity: [vx, vy],
+            radius: 0.,
+        }
+        .advance(flight)
+        .position,
+    )
 }
 
 pub(super) struct Scene<'a> {
@@ -123,6 +131,11 @@ impl<'a> Scene<'a> {
             };
             if nearest.is_none_or(|(d, _)| distance < d) {
                 *nearest = Some((distance, obj));
+            }
+            // Pam's spread wastes most of a burst at maximum range.
+            // Keep the box as a destination while closing the gap.
+            if rank == 2 && entry.brawler.trim().eq_ignore_ascii_case("Pam") && distance > 0.24 {
+                continue;
             }
             if rank < 3
                 && (distance <= entry.reach || rank != 2 && distance < danger)
@@ -217,7 +230,7 @@ impl<'a> Scene<'a> {
         for ally in self.objects.iter().filter(|o| o.label == "teammate") {
             let [dx, dy] = self.offset(ally.point);
             let d = dx.hypot(dy);
-            if !(0.12..=0.34).contains(&d) {
+            if !(0.12..=0.34).contains(&d) || dy > -0.045 {
                 continue;
             }
             let space = enemies
@@ -249,6 +262,16 @@ pub fn super_target(
     entry: &Entry,
     showdown: bool,
 ) -> Option<Point> {
+    super_offset(objects, mask, ratio, entry, showdown).and_then(unit)
+}
+
+pub(crate) fn super_offset(
+    objects: &[Detection],
+    mask: &Terrain,
+    ratio: f64,
+    entry: &Entry,
+    showdown: bool,
+) -> Option<Point> {
     let player = player(objects)?;
     let scene = Scene {
         objects,
@@ -270,8 +293,8 @@ pub fn super_target(
         if d <= 1e-5 || d > entry.super_reach || d >= best {
             continue;
         }
-        if entry.super_lob || mask.clear(player.point, o.point, false) {
-            aim = unit(offset);
+        if mask.super_clear(player.point, o.point, entry) {
+            aim = Some(offset);
             best = d;
         }
     }

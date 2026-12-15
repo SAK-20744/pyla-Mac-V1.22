@@ -64,7 +64,20 @@ impl Default for Lobby {
     }
 }
 
+pub fn again(words: &[Word]) -> Option<Point> {
+    let area = [0., 0.5, 1., 1.];
+    if let Some(button) = find(words, &["play again", "playagain", "rejouer"], area) {
+        return Some(button.point);
+    }
+    let [x, y] = find(words, &["again"], area)?.point;
+    let play = find(words, &["play"], [x - 0.16, y - 0.08, x + 0.04, y + 0.03])?;
+    Some([(x + play.point[0]) / 2., (y + play.point[1]) / 2.])
+}
+
 pub fn home(words: &[Word]) -> Option<Point> {
+    if again(words).is_some() {
+        return None;
+    }
     find(words, &["play", "jouer"], [0.53, 0.62, 1., 1.]).map(|w| w.point)
 }
 
@@ -122,9 +135,7 @@ impl Lobby {
         if now - self.at < 1.2 {
             return Action::status("Waiting");
         }
-        if (known
-            || words::result(words, false).is_some()
-            || find(words, &["play again", "rejouer"], words::ALL).is_some())
+        if (known || words::result(words, false).is_some() || again(words).is_some())
             && let Some(w) = find(words, &words::DISMISS, [0., 0.5, 1., 1.])
         {
             return self.action(now, "Dismiss results", Some(w.point));
