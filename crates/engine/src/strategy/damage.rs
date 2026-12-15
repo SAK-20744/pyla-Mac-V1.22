@@ -33,6 +33,35 @@ fn clear(grid: &Grid, [x, y]: Cell) -> bool {
         && (y - 1..=y + 1).all(|j| (x - 1..=x + 1).all(|i| grid.safe_ground([i, j])))
 }
 
+// Search a short detour when the planned first steps touch marked ground.
+// Keep the original grid and route cache intact when the hazard moves.
+pub(super) fn detour(scene: &Scene, grid: &Grid, path: &Path) -> Option<Path> {
+    let &origin = path.first()?;
+    let mut field = grid.clone();
+    for y in 0..field.h {
+        for x in 0..field.w {
+            let p = [x, y];
+            if p != origin && field.cost(p) > 1. && marked(scene, field.center(p)) {
+                let i = field.index(p);
+                field.costs[i] = 0.;
+            }
+        }
+    }
+    let end = path
+        .iter()
+        .rev()
+        .copied()
+        .find(|&p| p != origin && field.safe_ground(p))?;
+    let mut planner = Planner::new(field.into());
+    let route = planner.find(origin, Route::Nearest(vec![end]));
+    (route.last() == Some(&end)
+        && route
+            .iter()
+            .skip(1)
+            .all(|&p| grid.gas_distance(p) > gas::MARGIN && !marked(scene, grid.center(p))))
+    .then_some(route)
+}
+
 impl Escape {
     pub fn route(
         &mut self,
@@ -97,5 +126,48 @@ impl Escape {
         }
         self.heading = unit(step(&path)?);
         Some(path)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::vision::{Detection, Terrain};
+    #[test]
+    fn bypass_damage_or_wait_if_sealed() {
+        let player = Detection {
+            label: "player",
+            score: 1.,
+            point: [0.2625, 0.5125],
+            bounds: [0.; 4],
+        };
+        for sealed in [false, true] {
+            let mut data = vec![0; 1600];
+            for row in data.chunks_mut(40) {
+                row[12..15].fill(if sealed { 12 } else { 0 });
+            }
+            for row in data.chunks_mut(40).skip(19).take(3) {
+                row[12..15].fill(12);
+            }
+            let mask = Terrain {
+                w: 40,
+                h: 40,
+                data: data.into(),
+            };
+            let scene = Scene {
+                objects: &[],
+                mask: &mask,
+                player: &player,
+                ratio: 1.,
+            };
+            let grid = super::super::Reduction::default().grid(&mask, 1., false);
+            let path: Path = (10..20).map(|x| [x, 20]).collect();
+            let route = detour(&scene, &grid, &path);
+            assert_eq!(route.is_none(), sealed);
+            if let Some(route) = route {
+                assert_eq!(route.last(), path.last());
+                assert!(route.iter().all(|&p| !marked(&scene, grid.center(p))));
+            }
+        }
     }
 }

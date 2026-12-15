@@ -1,5 +1,9 @@
 // Local observations only. Never assign health to a directional HUD arrow.
-use super::{Point, Scene, Tick, norm, perception::badge, player, relative, unit};
+use super::{
+    Point, Scene, Tick, norm,
+    perception::{Perception, badge},
+    player, relative, unit,
+};
 
 #[derive(Clone, Copy)]
 struct Ally {
@@ -60,6 +64,7 @@ pub(super) fn shot(
     recovering: bool,
     enemy: Option<Point>,
     ammo: Option<u8>,
+    senses: &Perception,
 ) -> Option<Point> {
     let name = t.entry.brawler.trim();
     if !["Byron", "Poco", "Wendy", "Berry", "Doug"]
@@ -93,8 +98,42 @@ pub(super) fn shot(
         }
         let value = 1. - ally.hp + if ally.pressured { 0.18 } else { 0. } - 0.08 * d;
         if value > score {
+            let mut offset = scene.offset(ally.point);
+            if let Some(track) = senses
+                .allies
+                .iter()
+                .find(|a| a.hits >= 2 && a.pos == [ally.point[0] * scene.ratio, ally.point[1]])
+                && let Some(lead) = super::targets::intercept(
+                    offset,
+                    track.velocity,
+                    t.entry.projectile_speed,
+                    reach,
+                )
+            {
+                let end = [
+                    scene.player.point[0] + lead[0] / scene.ratio,
+                    scene.player.point[1] + lead[1],
+                ];
+                if end.iter().all(|v| (0.0..1.0).contains(v))
+                    && (t.entry.lob || super::peek::lane(scene, scene.player.point, end, 0.009))
+                {
+                    offset = lead;
+                }
+            }
+            if name.eq_ignore_ascii_case("Byron")
+                && scene.objects.iter().any(|o| {
+                    if !matches!(o.label, "enemy" | "enemy_spawnable" | "teammate")
+                        || o.point == ally.point
+                    {
+                        return false;
+                    }
+                    let point = scene.offset(o.point);
+                    norm(point) < norm(offset) && super::crosses_danger(offset, point, 0.04)
+                })
+            {
+                continue;
+            }
             score = value;
-            let offset = scene.offset(ally.point);
             best = if lob {
                 Some(offset.map(|v| v / reach))
             } else {

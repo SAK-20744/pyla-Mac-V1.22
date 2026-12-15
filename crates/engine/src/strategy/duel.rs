@@ -1,0 +1,111 @@
+// Estimate damage as a fraction of this opponent's bar. Only isolated
+// single-round exchanges are samples. Never transfer estimates across tracks.
+use super::{
+    Scene, Tick,
+    perception::{Perception, badge},
+};
+
+#[derive(Default)]
+pub(super) struct Duel {
+    last: Option<(u64, f64, u8, f64)>,
+    pending: Option<(f64, f64)>,
+    damage: Option<f64>,
+}
+
+#[derive(Default, Debug, PartialEq)]
+pub(super) enum Outlook {
+    #[default]
+    Unknown,
+    Finish,
+    Withdraw,
+}
+
+impl Duel {
+    fn observe(&mut self, id: u64, now: f64, ammo: u8, hp: f64, travel: f64) -> Outlook {
+        let previous = self.last.replace((id, now, ammo, hp));
+        let Some((_, _, rounds, old_hp)) =
+            previous.filter(|(track, at, _, _)| *track == id && (0.0..=0.25).contains(&(now - at)))
+        else {
+            self.pending = None;
+            self.damage = None;
+            return Outlook::Unknown;
+        };
+        if hp > old_hp + 0.04 {
+            self.pending = None;
+        }
+        if ammo < rounds {
+            self.pending = if rounds - ammo == 1 && self.pending.is_none() {
+                Some((now + travel, old_hp))
+            } else {
+                None
+            };
+        }
+        if let Some((impact, start)) = self.pending {
+            let loss = start - hp;
+            if now > impact + 0.22 || (now < impact - 0.15 && loss > 0.04) {
+                self.pending = None;
+            } else if (0.06..=0.5).contains(&loss) {
+                self.damage = Some(self.damage.map_or(loss, |old| old.min(loss)));
+                self.pending = None;
+            }
+        }
+        if let Some(hit) = self.damage {
+            if ammo > 0 && hp <= hit * 0.85 {
+                return Outlook::Finish;
+            }
+            if ammo <= 1 && hp > hit * 2. {
+                return Outlook::Withdraw;
+            }
+        }
+        Outlook::Unknown
+    }
+
+    pub fn assess(&mut self, scene: &Scene, t: &Tick, senses: &Perception) -> Outlook {
+        let visible = &senses.enemies;
+        if let [foe] = visible.as_slice()
+            && foe.hits >= 2
+            && t.entry.projectile_speed > 0.
+            && !scene.objects.iter().any(|o| o.label == "teammate")
+            && let Some(ammo) = senses.ammo
+            && let Some((hp, _)) = badge(t.frame, foe.pos, "enemy")
+        {
+            let p = [foe.pos[0] / scene.ratio, foe.pos[1]];
+            let distance = scene.distance(p);
+            if distance <= t.entry.reach
+                && (t.entry.lob || scene.mask.clear(scene.player.point, p, false))
+            {
+                return self.observe(
+                    foe.id,
+                    t.captured_at,
+                    ammo,
+                    hp,
+                    distance / t.entry.projectile_speed,
+                );
+            }
+        }
+        *self = Self::default();
+        Outlook::Unknown
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn observed_loss_requires_a_round_and_same_enemy() {
+        let mut d = Duel::default();
+        assert_eq!(d.observe(1, 1., 3, 0.8, 0.2), Outlook::Unknown);
+        assert_eq!(d.observe(1, 1.1, 3, 0.42, 0.2), Outlook::Unknown);
+        assert_eq!(d.observe(1, 1.2, 2, 0.42, 0.2), Outlook::Unknown);
+        assert_eq!(d.observe(1, 1.4, 2, 0.16, 0.2), Outlook::Finish);
+        assert_eq!(d.observe(2, 1.5, 2, 0.16, 0.2), Outlook::Unknown);
+    }
+    #[test]
+    fn avoid_unfavorable_trade_and_forget_on_gap() {
+        let mut d = Duel::default();
+        d.observe(4, 1., 2, 1., 0.2);
+        d.observe(4, 1.1, 1, 1., 0.2);
+        assert_eq!(d.observe(4, 1.3, 1, 0.83, 0.2), Outlook::Withdraw);
+        assert_eq!(d.observe(4, 2., 1, 0.83, 0.2), Outlook::Unknown);
+    }
+}

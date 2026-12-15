@@ -1,6 +1,7 @@
 mod ball;
 mod bushes;
 mod damage;
+mod duel;
 mod gas;
 mod grid;
 mod motion;
@@ -78,6 +79,7 @@ pub struct Strategy {
     cube: Option<(Point, f64)>,
     senses: perception::Perception,
     reserve: reserve::Reserve,
+    duel: duel::Duel,
     damage: damage::Escape,
     portal_since: Option<f64>,
     support_track: Option<(Point, f64)>,
@@ -492,6 +494,10 @@ impl Strategy {
     }
 
     pub fn decide(&mut self, tick: &Tick) -> Result<Decision> {
+        self.decide_for_mode(tick, &tick.settings.game_mode)
+    }
+
+    pub fn decide_for_mode(&mut self, tick: &Tick, mode: &str) -> Result<Decision> {
         let course = self.course.take();
         if self.script.as_ref().is_some_and(|s| !s.matches(tick)) {
             self.script = None;
@@ -501,6 +507,7 @@ impl Strategy {
             self.target = None;
             self.cube = None;
             self.senses.reset();
+            self.duel = Default::default();
             self.damage = Default::default();
             self.reserve = Default::default();
             self.support_track = None;
@@ -552,7 +559,7 @@ impl Strategy {
         let mut finish = None;
         if glow {
             self.possession = Some(stamp);
-            match ball::play(&scene, tick) {
+            match ball::play(&scene, tick, mode == crate::settings::BRAWL_HOCKEY) {
                 ball::Play::Shoot(p) => {
                     self.target = None;
                     return Ok(ball::shot(&scene, p));
@@ -583,6 +590,10 @@ impl Strategy {
             .get_or_insert_with(|| Planner::new(grid.clone()));
         planner.update(grid.clone());
         let enhanced = team_support(tick)
+            || (tick.settings.read_badges
+                && ["Byron", "Wendy", "Poco", "Berry", "Doug"]
+                    .iter()
+                    .any(|name| tick.entry.brawler.trim().eq_ignore_ascii_case(name)))
             || tick.entry.style.starts_with("pyla:")
             || tick.settings.projectile_dodge
             || tick.settings.aim_delay_ms > 0;
@@ -618,6 +629,12 @@ impl Strategy {
             && !holding
             && tick.settings.read_badges
             && matches!(tick.entry.style.as_str(), "balanced" | "support");
+        let outlook = if conserve && targets.selected.is_some_and(|o| o.label == "enemy") {
+            self.duel.assess(&scene, tick, &self.senses)
+        } else {
+            self.duel = Default::default();
+            duel::Outlook::Unknown
+        };
         let mut health = self.senses.health;
         let mut rounds = self.senses.ammo;
         let recovering = if conserve {
@@ -630,6 +647,7 @@ impl Strategy {
             health = hp;
             rounds = ammo;
             self.reserve.update(stamp, hp, ammo)
+                || (outlook == duel::Outlook::Withdraw && hp.is_some_and(|v| v < 0.65))
                 || (hp.is_some_and(|v| v < 0.6)
                     && ammo.is_some_and(|n| n <= 1)
                     && support::covered(&scene, tick))
@@ -665,12 +683,16 @@ impl Strategy {
             .or_else(|| unit([x, y]));
         }
         if recovering {
-            let urgent = targets
-                .selected
-                .is_some_and(|o| o.label == "enemy" && reserve::urgent(&scene, tick, o));
+            let urgent = outlook == duel::Outlook::Finish
+                || targets
+                    .selected
+                    .is_some_and(|o| o.label == "enemy" && reserve::urgent(&scene, tick, o));
             if !urgent {
                 targets.aim = None;
             }
+        }
+        if conserve && rounds == Some(0) {
+            targets.aim = None;
         }
         if recovering
             && targets.threats.is_empty()
@@ -867,6 +889,7 @@ impl Strategy {
                     .filter(|o| o.label == "enemy" && decision.aim.is_some())
                     .map(|o| o.point),
                 rounds,
+                &self.senses,
             )
         {
             decision.aim = Some(aim);
@@ -981,9 +1004,18 @@ impl Strategy {
                 .take(2)
                 .any(|&p| grid.cost(p) > 1. && damage::marked(&scene, grid.center(p)))
         {
-            decision.direction = None;
-            dest.1 = "Waiting outside damage zone";
-            path = Arc::default();
+            if !retreat
+                && let Some(route) =
+                    damage::detour(&scene, pickup_grid.as_ref().unwrap_or(&grid), &path)
+            {
+                decision.direction = step(&route).and_then(unit);
+                dest.1 = "Routing around damage zone";
+                path = route;
+            } else {
+                decision.direction = None;
+                dest.1 = "Waiting outside damage zone";
+                path = Arc::default();
+            }
         }
         // Ignore small steering changes only on the same safe route.
         if tick.settings.smooth_movement

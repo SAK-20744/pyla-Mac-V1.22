@@ -7,6 +7,7 @@ pub(super) struct Perception {
     last: Option<(Frame, f64)>,
     pub camera: Point,
     pub enemies: Vec<Track>,
+    pub allies: Vec<Track>,
     pub bushes: super::bushes::Memory,
     pub shots: Vec<Track>,
     next: u64,
@@ -302,6 +303,26 @@ impl Perception {
         self.bushes
             .update(scene, &self.enemies, &enemies, pan, dt, stamp);
         self.enemies = enemies;
+        if tick.settings.read_badges
+            && ["Byron", "Wendy", "Poco", "Berry"]
+                .iter()
+                .any(|n| tick.entry.brawler.trim().eq_ignore_ascii_case(n))
+        {
+            self.allies = associate(
+                &self.allies,
+                scene
+                    .objects
+                    .iter()
+                    .filter(|o| o.label == "teammate")
+                    .map(|o| [o.point[0] * scene.ratio, o.point[1]]),
+                &mut self.next,
+                pan,
+                dt,
+                false,
+            );
+        } else {
+            self.allies.clear();
+        }
         (self.health, self.ammo) = if tick.settings.read_badges {
             player_readings(f, player)
         } else {

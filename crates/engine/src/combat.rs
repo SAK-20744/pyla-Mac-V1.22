@@ -107,6 +107,7 @@ impl Combat {
 
     pub fn reset(&mut self, touch: &mut dyn Touch) -> Result<()> {
         self.supers.reset();
+        self.cooldowns.remove("support");
         self.held = None;
         self.direction = None;
         touch.reset()
@@ -193,7 +194,17 @@ impl Combat {
         {
             return Ok(self.idle());
         }
+        let supporting =
+            decision.target_label == Some("teammate") && decision.ability == Some("attack");
         let mut ability = decision.ability;
+        if supporting
+            && self
+                .cooldowns
+                .get("support")
+                .is_some_and(|until| *until > now)
+        {
+            ability = None;
+        }
         let mut special = None;
         for (key, hues) in CHARGED {
             if decision.holding_ball
@@ -253,6 +264,10 @@ impl Combat {
             self.supers.cast(touch, self.points[ability], tick, aim)?;
         } else if matches!(ability, "attack" | "pass" | "shoot") {
             touch.tap(attack, decision.aim)?;
+            if supporting {
+                // Give the bar time to respond before spending the next round.
+                self.cooldowns.insert("support", now + 0.48);
+            }
         } else {
             touch.tap(self.points[ability], None)?;
         }

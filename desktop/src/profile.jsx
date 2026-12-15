@@ -44,6 +44,7 @@ function isDefaultEntry(row) {
 export const gameModes = [
   ["auto", "Automatic"],
   ["brawl_ball", "Brawl Ball"],
+  ["brawl_hockey", "Brawl Hockey (preview)"],
   ["solo_showdown", "Solo Showdown"],
   ["duo_showdown", "Duo Showdown"],
   [trioShowdown, "Trio Showdown"],

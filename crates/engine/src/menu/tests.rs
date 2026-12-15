@@ -256,6 +256,7 @@ fn automatic_mode_reads_the_event_when_play_is_pressed() -> Result<()> {
         ("survivant duo", 0.56, DUO),
         ("trio showdown", 0.31, "auto"),
         ("brawl ball", 0.56, crate::settings::BRAWL_BALL),
+        ("brawl hockey", 0.56, crate::settings::BRAWL_HOCKEY),
     ]
     .into_iter()
     .enumerate()

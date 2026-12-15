@@ -10,7 +10,7 @@ use crate::{
     paths::Paths,
     recording::Recording,
     runtime::Runtime,
-    settings::{BRAWL_BALL, GAME_MODES, Point, Settings, TRIO},
+    settings::{BRAWL_BALL, BRAWL_HOCKEY, GAME_MODES, Point, Settings, TRIO},
     strategy::{Strategy, Tick},
     vision::Vision,
 };
@@ -325,9 +325,9 @@ pub fn analyze(
             now,
             captured_at: captured,
             showdown: battle && menu.in_showdown(&labels),
-            ball: menu.game_mode == BRAWL_BALL,
+            ball: matches!(menu.game_mode.as_str(), BRAWL_BALL | BRAWL_HOCKEY),
         };
-        let decision = strategy.decide(&tick)?;
+        let decision = strategy.decide_for_mode(&tick, &menu.game_mode)?;
         let mut complete = false;
         let action = if intro {
             json!({"state":"Waiting for match to start","tap":null,"text":null,"result":null})

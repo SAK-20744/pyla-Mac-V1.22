@@ -114,11 +114,26 @@ fn choose(scene: &Scene, mouth: Mouth, healthy: bool) -> Play {
     Play::Regular
 }
 
-pub(super) fn play(scene: &Scene, tick: &Tick) -> Play {
+// Hockey requires releasing the puck even at the goal line.
+fn hockey(scene: &Scene, mouth: Mouth) -> Play {
+    let [x, y] = mouth.center;
+    for side in [0., -0.32, 0.32, -0.43, 0.43] {
+        let p = [x + side * mouth.width, y];
+        if scene.distance(p) <= 0.52 && open(scene, p) {
+            return Play::Shoot(p);
+        }
+    }
+    Play::Regular
+}
+
+pub(super) fn play(scene: &Scene, tick: &Tick, hockey_mode: bool) -> Play {
     let [x, y] = scene.player.point;
     let Some(mouth) = detect(tick.frame, y) else {
         return Play::Regular;
     };
+    if hockey_mode {
+        return hockey(scene, mouth);
+    }
     let healthy = tick.settings.read_badges
         && perception::health(tick.frame, [x * scene.ratio, y]).is_some_and(|hp| hp >= 0.65);
     choose(scene, mouth, healthy)
@@ -192,6 +207,9 @@ mod tests {
         };
         assert!(matches!(choose(&scene, mouth, true), Play::Carry(_)));
         assert!(matches!(choose(&scene, mouth, false), Play::Shoot(_)));
+        assert!(matches!(hockey(&scene, mouth), Play::Shoot(_)));
+        mouth.center[1] = 0.04;
+        assert!(matches!(hockey(&scene, mouth), Play::Shoot(_)));
         mouth.center[1] = 0.25;
         let keeper = [actor("enemy", 0.5, 0.3)];
         scene.objects = &keeper;
@@ -201,6 +219,7 @@ mod tests {
             ..mask.clone()
         };
         scene.mask = &wall;
+        assert!(matches!(hockey(&scene, mouth), Play::Regular));
         assert!(matches!(choose(&scene, mouth, true), Play::Regular));
     }
 

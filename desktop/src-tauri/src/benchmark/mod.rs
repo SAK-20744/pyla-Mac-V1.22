@@ -9,7 +9,7 @@ use alyp_engine::{
     paths::Paths,
     replay::Source,
     runtime::{self, Runtime},
-    settings::{BRAWL_BALL, DUO, GAME_MODES, SOLO, Settings, TRIO},
+    settings::{BRAWL_BALL, BRAWL_HOCKEY, DUO, GAME_MODES, SOLO, Settings, TRIO},
     strategy::{Strategy, Tick},
     vision::{Terrain, Vision},
 };
@@ -78,8 +78,8 @@ impl Simulation {
         }
     }
 
-    fn step(&mut self, tick: &Tick, commands: bool) -> Result<()> {
-        let decision = self.strategy.decide(tick)?;
+    fn step(&mut self, tick: &Tick, commands: bool, mode: &str) -> Result<()> {
+        let decision = self.strategy.decide_for_mode(tick, mode)?;
         let direction = if commands {
             self.touch.actions.clear();
             if tick.terrain.is_some() {
@@ -315,10 +315,10 @@ pub fn run(paths: &Paths, profile: Option<&Path>, args: Options) -> Result<Value
                 captured_at: captured,
                 showdown: matches!(mode, SOLO | DUO | TRIO)
                     || mode == "auto" && record["showdown_hud"] == true,
-                ball: mode == BRAWL_BALL,
+                ball: matches!(mode, BRAWL_BALL | BRAWL_HOCKEY),
             };
             let before = Instant::now();
-            simulation.step(&tick, args.verify_terrain)?;
+            simulation.step(&tick, args.verify_terrain, mode)?;
             decision_ms = before.elapsed().as_secs_f64() * 1000.;
             if measured {
                 battles += usize::from(terrain.is_some());
@@ -336,6 +336,7 @@ pub fn run(paths: &Paths, profile: Option<&Path>, args: Options) -> Result<Value
                         ..tick
                     },
                     true,
+                    mode,
                 )?;
                 if measured {
                     if let (Some(a), Some(b)) = (&mask, &terrain) {

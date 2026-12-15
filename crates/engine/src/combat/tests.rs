@@ -403,3 +403,35 @@ fn native_and_scripted_supers_distinguish_cover_types() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn support_cooldown_does_not_block_an_enemy_shot() -> Result<()> {
+    let settings = Settings {
+        minimum_attack_delay: 0.1,
+        ..Settings::default()
+    };
+    let frame = Frame::bgr(40, 40, vec![0; 4800])?;
+    let mut t = tick(&frame, &settings, &settings.queue[0]);
+    let mut control = Combat::new(&settings.controls);
+    let mut touch = SimulatedTouch::default();
+    let mut d = action();
+    d.target_label = Some("teammate");
+    for (now, expected) in [(1., 1), (1.25, 1), (1.5, 2)] {
+        t.now = now;
+        t.captured_at = now;
+        control.apply(&mut touch, &d, &t, || true)?;
+        assert_eq!(
+            touch
+                .actions
+                .iter()
+                .filter(|a| a.get("tap").is_some())
+                .count(),
+            expected
+        );
+    }
+    d.target_label = Some("enemy");
+    t.now = 1.7;
+    t.captured_at = 1.7;
+    assert_eq!(control.apply(&mut touch, &d, &t, || true)?, "attack");
+    Ok(())
+}
