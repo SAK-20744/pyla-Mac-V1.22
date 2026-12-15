@@ -39,7 +39,7 @@ impl Reserve {
 
 // Only actual visible actors have bars. Indicators and unreadable badges
 // cannot establish that the whole team is hurt.
-pub(super) fn urgent(scene: &Scene, tick: &Tick, target: &Detection) -> bool {
+pub(super) fn urgent(scene: &Scene, tick: &Tick, target: &Detection, mode: &str) -> bool {
     let hp = |actor: &Detection| {
         let [x, y] = actor.point;
         badge(tick.frame, [x * scene.ratio, y], actor.label).map(|b| b.0)
@@ -47,19 +47,22 @@ pub(super) fn urgent(scene: &Scene, tick: &Tick, target: &Detection) -> bool {
     if hp(target).is_some_and(|v| v <= 0.25) {
         return true;
     }
-    let required = match tick.settings.game_mode.as_str() {
+    let required = match mode {
         crate::settings::DUO => 1,
         crate::settings::TRIO => 2,
         _ => return false,
     };
-    let mut hurt = 0;
-    let allies = scene.objects.iter().filter(|o| o.label == "teammate");
-    for ally in allies.take(2) {
-        if scene.distance(ally.point) < 0.65 && hp(ally).is_some_and(|v| v < 0.4) {
-            hurt += 1;
-        }
-    }
-    hurt == required
+    let mut hurt = scene.objects.iter().filter(|a| {
+        a.label == "teammate"
+            && a.score >= 0.55
+            && scene.distance(a.point) < 0.65
+            && hp(a).is_some_and(|v| v < 0.4)
+    });
+    let Some(first) = hurt.next() else {
+        return false;
+    };
+    required == 1
+        || hurt.any(|a| super::norm(super::relative(first.point, a.point, scene.ratio)) >= 0.05)
 }
 
 #[cfg(test)]

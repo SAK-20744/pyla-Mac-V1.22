@@ -263,3 +263,12 @@ Use the same controls, capture size and profile for both builds. Record the acti
 - Check both colors of portal together. The route compares terrain costs with an estimated activation delay. Only visible matched pairs are eligible. Unknown exits, ambiguous colors and enemies near an exit can prevent a shortcut. Floor weights and the delay are estimates.
 - Compare a narrow goal lane, a keeper blocking the middle and a damage zone between the carrier and the goal. Check for a shot instead of a walk through marked damage. Test with a free lane on each side.
 - Check a crossing volley, a corner with two opponents and a retreat beside marked ground. Red highlight tracking can miss effects or confuse team colors. Avoidance relies on the terrain mask, motion history and readable health bars.
+
+### Checks for movement and support under pressure
+
+In a friendly match with the native Balanced or Support controller, use badge reading and smooth movement. For dodge checks, enable projectile dodge on older profiles. Record the mode, brawler, frame age and whether the commanded movement or shot occurred.
+
+- Let two allies overlap, then separate. A single ambiguous bar should not trigger a targeted heal. In automatic mode, check that emergency fire follows the detected team size. With two hurt teammates standing apart, check whether Pam can cover both from a safe midpoint.
+- Watch an enemy heal between hits. The previous damage estimate expires on a health increase above four percentage points, a track break, or two seconds without a sample. Nearby allies, overlapping enemies and marked damage can invalidate attribution. The estimate is a bar fraction, not exact damage by level.
+- Compare a side dodge in open space with a diagonal exit at a corner. Confirm that the new position clears the wall before shooting. Compare portal decisions on fast and slow tiles. Camera motion and tile labels affect the estimated travel time.
+- In Brawl Ball, have a defender cross a previously clear goal lane. After three observations the controller considers the defender's predicted path. Shot speed and the half-second prediction horizon are estimates. Check the chosen side and whether the pass or shot actually registered.

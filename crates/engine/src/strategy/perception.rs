@@ -12,6 +12,8 @@ pub(super) struct Perception {
     pub shots: Vec<Track>,
     next: u64,
     pub health: Option<f64>,
+    previous_player: Option<Point>,
+    pub pace: Option<f64>,
     pub ammo: Option<u8>,
 }
 #[derive(Clone, Copy)]
@@ -304,6 +306,24 @@ impl Perception {
             *v += d
         }
         let player = [scene.player.point[0] * scene.ratio, scene.player.point[1]];
+        if let Some(last) = self.previous_player.replace(player)
+            && dt > 0.
+        {
+            let measured = norm(delta(delta(player, last), pan)) / dt;
+            // Normalize out the tile we are currently standing on.
+            let terrain = scene.mask.at(
+                ((scene.player.point[0] * scene.mask.w as f64) as usize).min(scene.mask.w - 1),
+                ((scene.player.point[1] * scene.mask.h as f64) as usize).min(scene.mask.h - 1),
+            );
+            let base = match terrain {
+                10 => measured * 0.8,
+                11 => measured * 2.,
+                _ => measured,
+            };
+            if (0.12..=0.38).contains(&base) {
+                self.pace = Some(self.pace.map_or(base, |old| old * 0.8 + base * 0.2));
+            }
+        }
         let enemies = associate(
             &self.enemies,
             scene
@@ -381,7 +401,15 @@ impl Perception {
         let [vx, vy] = unit(nearest?)?;
         let mut best = None;
         let mut score = f64::NEG_INFINITY;
-        for dir in [[-vy, vx], [vy, -vx]] {
+        // Keep a perpendicular dodge when possible. Near a corner, also
+        // evaluate the two diagonals away from the incoming projectile.
+        let k = std::f64::consts::FRAC_1_SQRT_2;
+        for dir in [
+            [-vy, vx],
+            [vy, -vx],
+            [(vx - vy) * k, (vy + vx) * k],
+            [(vx + vy) * k, (vy - vx) * k],
+        ] {
             let to = [p[0] + dir[0] * 0.085 / scene.ratio, p[1] + dir[1] * 0.085];
             if !to.iter().all(|v| (0.0..1.).contains(v))
                 || !steering::open(grid, p, to)
@@ -390,6 +418,7 @@ impl Perception {
                 continue;
             }
             let mut next = planned.map_or(0., |d| d[0] * dir[0] + d[1] * dir[1]);
+            next -= (dir[0] * vx + dir[1] * vy).abs() * 2.;
             for other in self.shots.iter().filter(|s| s.confirmed()) {
                 let point = [other.pos[0] / scene.ratio, other.pos[1]];
                 // Compare the complete paths, including crossings before
@@ -426,6 +455,48 @@ impl Track {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn dodge_diagonally_when_both_sides_are_blocked() {
+        use crate::vision::{Detection, Terrain};
+        let player = Detection {
+            point: [0.5125, 0.5125],
+            label: "player",
+            bounds: [0.; 4],
+            score: 1.,
+        };
+        let mask = Terrain {
+            w: 40,
+            h: 40,
+            data: vec![0; 1600].into(),
+        };
+        let scene = Scene {
+            objects: &[],
+            player: &player,
+            mask: &mask,
+            ratio: 1.,
+        };
+        let mut grid = Grid {
+            w: 40,
+            h: 40,
+            fastest: 1.,
+            costs: vec![1.; 1600],
+            clearance: vec![],
+        };
+        for y in [17, 23] {
+            grid.costs[y * 40 + 20] = 0.;
+        }
+        let senses = Perception {
+            shots: vec![Track {
+                id: 1,
+                hits: 3,
+                pos: [0.7125, 0.5125],
+                velocity: [-0.8, 0.],
+            }],
+            ..Default::default()
+        };
+        let [dx, dy] = senses.dodge(&scene, &grid, None).unwrap();
+        assert!(dx < -0.6 && dy.abs() > 0.6);
+    }
     #[test]
     fn stacked_bars_are_unknown() {
         let mut data = vec![0; 640 * 360 * 3];

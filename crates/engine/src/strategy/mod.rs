@@ -511,6 +511,7 @@ impl Strategy {
             self.damage = Default::default();
             self.reserve = Default::default();
             self.support_track = None;
+            self.portal_since = None;
             self.possession = None;
             return Ok(Decision {
                 reason: "Player not detected".into(),
@@ -557,9 +558,18 @@ impl Strategy {
                     .iter()
                     .any(|o| o.label == "ball" && scene.distance(o.point) > 0.11);
         let mut finish = None;
+        let tracking_ball = holding && mode == crate::settings::BRAWL_BALL;
+        if tracking_ball {
+            self.senses.update(tick, &scene);
+        }
         if glow {
             self.possession = Some(stamp);
-            match ball::play(&scene, tick, mode == crate::settings::BRAWL_HOCKEY) {
+            match ball::play(
+                &scene,
+                tick,
+                mode == crate::settings::BRAWL_HOCKEY,
+                &self.senses.enemies,
+            ) {
                 ball::Play::Shoot(p) => {
                     self.target = None;
                     return Ok(ball::shot(&scene, p));
@@ -604,7 +614,7 @@ impl Strategy {
                 || objects.iter().any(|o| o.label == "enemy"));
         if (enhanced || remember) && !holding {
             self.senses.update(tick, &scene);
-        } else {
+        } else if !tracking_ball {
             self.senses = Default::default();
         }
         let tracking = self.target.and_then(|(previous, at)| {
@@ -629,12 +639,13 @@ impl Strategy {
             && !holding
             && tick.settings.read_badges
             && matches!(tick.entry.style.as_str(), "balanced" | "support");
-        let outlook = if conserve && targets.selected.is_some_and(|o| o.label == "enemy") {
-            self.duel.assess(&scene, tick, &self.senses)
-        } else {
-            self.duel = Default::default();
-            duel::Outlook::Unknown
-        };
+        let outlook =
+            if conserve && let Some(actor) = targets.selected.filter(|o| o.label == "enemy") {
+                self.duel.assess(&scene, tick, &self.senses, actor.point)
+            } else {
+                self.duel = Default::default();
+                duel::Outlook::Unknown
+            };
         let mut health = self.senses.health;
         let mut rounds = self.senses.ammo;
         let recovering = if conserve {
@@ -682,14 +693,12 @@ impl Strategy {
             .and_then(unit)
             .or_else(|| unit([x, y]));
         }
-        if rounds == Some(0) && conserve {
-            targets.aim = None;
-        }
+
         if recovering {
             let urgent = outlook == duel::Outlook::Finish
                 || targets
                     .selected
-                    .is_some_and(|o| o.label == "enemy" && reserve::urgent(&scene, tick, o));
+                    .is_some_and(|o| o.label == "enemy" && reserve::urgent(&scene, tick, o, mode));
             if !urgent {
                 targets.aim = None;
             }
@@ -953,7 +962,8 @@ impl Strategy {
                 "power_cube" | "Moving toward a box" | "Moving toward an ally"
             )
             && self.portal_since.is_none_or(|t| stamp - t > 6.)
-            && let Some(route) = portal::shortcut(&scene, tick.frame, &grid, &path)
+            && let Some(route) =
+                portal::shortcut(&scene, tick.frame, &grid, &path, self.senses.pace)
         {
             let entrance = grid.center(*route.last().unwrap());
             if route.len() == 1 {

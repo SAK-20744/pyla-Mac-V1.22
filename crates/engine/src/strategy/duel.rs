@@ -9,7 +9,7 @@ use super::{
 pub(super) struct Duel {
     last: Option<(u64, f64, u8, f64)>,
     pending: Option<(f64, f64)>,
-    damage: Option<f64>,
+    damage: Option<(f64, f64)>,
     incoming: Option<(u64, f64, f64)>,
     recent_hit: Option<(f64, f64)>,
 }
@@ -32,7 +32,8 @@ impl Duel {
             self.damage = None;
             return Outlook::Unknown;
         };
-        if hp > old_hp + 0.04 {
+        if hp > old_hp + 0.04 || self.damage.is_some_and(|(at, _)| now - at > 2.) {
+            self.damage = None;
             self.pending = None;
         }
         if ammo < rounds {
@@ -47,11 +48,11 @@ impl Duel {
             if now > impact + 0.22 || (now < impact - 0.15 && loss > 0.04) {
                 self.pending = None;
             } else if (0.06..=0.5).contains(&loss) {
-                self.damage = Some(self.damage.map_or(loss, |old| old.min(loss)));
+                self.damage = Some((now, self.damage.map_or(loss, |(_, old)| old.min(loss))));
                 self.pending = None;
             }
         }
-        if let Some(hit) = self.damage {
+        if let Some((_, hit)) = self.damage {
             if ammo > 0 && hp <= hit * 0.85 {
                 return Outlook::Finish;
             }
@@ -90,12 +91,28 @@ impl Duel {
         }
     }
 
-    pub fn assess(&mut self, scene: &Scene, t: &Tick, senses: &Perception) -> Outlook {
-        let visible = &senses.enemies;
-        if let [foe] = visible.as_slice()
+    pub fn assess(
+        &mut self,
+        scene: &Scene,
+        t: &Tick,
+        senses: &Perception,
+        target: super::Point,
+    ) -> Outlook {
+        // A second visible opponent need not invalidate the selected track.
+        // Ignore exchanges when somebody else could be causing the loss.
+        let pos = [target[0] * scene.ratio, target[1]];
+        if let Some(foe) = senses.enemies.iter().find(|track| track.pos == pos)
             && foe.hits >= 2
             && t.entry.projectile_speed > 0.
-            && !scene.objects.iter().any(|o| o.label == "teammate")
+            && !scene.objects.iter().any(|o| match o.label {
+                "teammate" => super::norm(super::relative(o.point, target, scene.ratio)) < 0.75,
+                "enemy" => {
+                    o.point != target
+                        && super::norm(super::relative(o.point, target, scene.ratio)) < 0.12
+                }
+                _ => false,
+            })
+            && !super::damage::marked(scene, target)
             && let Some(ammo) = senses.ammo
             && let Some((hp, _)) = badge(t.frame, foe.pos, "enemy")
         {
@@ -122,6 +139,16 @@ impl Duel {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn healing_invalidates_prior_damage() {
+        let mut d = Duel::default();
+        d.observe(1, 1., 3, 0.6, 0.2);
+        d.observe(1, 1.1, 2, 0.6, 0.2);
+        assert_eq!(d.observe(1, 1.3, 2, 0.25, 0.2), Outlook::Finish);
+        assert_eq!(d.observe(1, 1.4, 2, 0.32, 0.2), Outlook::Unknown);
+        assert_eq!(d.observe(1, 1.5, 2, 0.15, 0.2), Outlook::Unknown);
+    }
+
     #[test]
     fn recent_incoming_damage_is_local_to_one_trade() {
         let mut d = Duel::default();

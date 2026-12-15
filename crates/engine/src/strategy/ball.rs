@@ -111,7 +111,31 @@ fn corridor(scene: &Scene, goal: Point, radius: f64, carry: bool) -> bool {
     })
 }
 
-fn choose(scene: &Scene, mouth: Mouth, healthy: bool) -> Play {
+// Compare a moving keeper with the ball over the entire flight, rather
+// than testing only the current line. Speed and horizon are estimates.
+fn clearance(scene: &Scene, p: Point, tracks: &[perception::Track], speed: f64) -> f64 {
+    use super::motion::Body;
+    let travel = (scene.distance(p) / speed).clamp(0.01, 0.5);
+    let ball = Body {
+        position: [0.; 2],
+        velocity: scene.offset(p).map(|x| x / travel),
+        radius: 0.,
+    };
+    tracks
+        .iter()
+        .filter(|o| o.hits >= 3)
+        .map(|o| {
+            let keeper = Body {
+                position: scene.offset([o.pos[0] / scene.ratio, o.pos[1]]),
+                velocity: o.velocity,
+                radius: 0.,
+            };
+            ball.minimum_clearance(keeper, travel)
+        })
+        .fold(0.13, f64::min)
+}
+
+fn choose(scene: &Scene, mouth: Mouth, healthy: bool, tracks: &[perception::Track]) -> Play {
     let [x, y] = mouth.center;
     let mut best = Play::Regular;
     let mut high = f64::NEG_INFINITY;
@@ -132,9 +156,14 @@ fn choose(scene: &Scene, mouth: Mouth, healthy: bool) -> Play {
             let t = ((a * dx + b * dy) / (d * d)).clamp(0., 1.);
             gap = gap.min((a - t * dx).hypot(b - t * dy));
         }
+        gap = gap.min(clearance(scene, p, tracks, 0.94));
+        if gap < 0.055 {
+            continue;
+        }
         let close = d < 0.07 || healthy && d < 0.14;
         let carry = (close || d > 0.32 && (healthy || d < 0.4))
             && gap > 0.085
+            && clearance(scene, p, tracks, 0.24) > 0.085
             && corridor(scene, p, 0.032, true);
         let (rank, play) = if close && carry {
             (3., Play::Carry(p))
@@ -166,7 +195,12 @@ fn hockey(scene: &Scene, mouth: Mouth) -> Play {
     Play::Regular
 }
 
-pub(super) fn play(scene: &Scene, tick: &Tick, hockey_mode: bool) -> Play {
+pub(super) fn play(
+    scene: &Scene,
+    tick: &Tick,
+    hockey_mode: bool,
+    tracks: &[perception::Track],
+) -> Play {
     let [x, y] = scene.player.point;
     let Some(mouth) = detect(tick.frame, y) else {
         return Play::Regular;
@@ -176,7 +210,7 @@ pub(super) fn play(scene: &Scene, tick: &Tick, hockey_mode: bool) -> Play {
     }
     let healthy = tick.settings.read_badges
         && perception::health(tick.frame, [x * scene.ratio, y]).is_some_and(|hp| hp >= 0.65);
-    choose(scene, mouth, healthy)
+    choose(scene, mouth, healthy, tracks)
 }
 
 pub(super) fn shot(scene: &Scene, p: Point) -> Decision {
@@ -245,29 +279,37 @@ mod tests {
             center: [0.5, 0.38],
             width: 0.36,
         };
-        assert!(matches!(choose(&scene, mouth, true), Play::Carry(_)));
-        assert!(matches!(choose(&scene, mouth, false), Play::Shoot(_)));
+        assert!(matches!(choose(&scene, mouth, true, &[]), Play::Carry(_)));
+        assert!(matches!(choose(&scene, mouth, false, &[]), Play::Shoot(_)));
         assert!(matches!(hockey(&scene, mouth), Play::Shoot(_)));
         let hazard = Terrain {
             data: Arc::new(vec![12; 10000]),
             ..mask.clone()
         };
         scene.mask = &hazard;
-        assert!(matches!(choose(&scene, mouth, true), Play::Shoot(_)));
+        assert!(matches!(choose(&scene, mouth, true, &[]), Play::Shoot(_)));
         scene.mask = &mask;
         mouth.center[1] = 0.04;
         assert!(matches!(hockey(&scene, mouth), Play::Shoot(_)));
         mouth.center[1] = 0.25;
+        let crossing = [perception::Track {
+            id: 1,
+            hits: 3,
+            pos: [0.57, 0.36],
+            velocity: [-0.47, 0.],
+        }];
+        assert!(clearance(&scene, mouth.center, &crossing, 0.94) < 0.01);
+        assert!(matches!(choose(&scene,mouth,false,&crossing),Play::Shoot([x,_]) if x<0.5));
         let keeper = [actor("enemy", 0.5, 0.3)];
         scene.objects = &keeper;
-        assert!(matches!(choose(&scene, mouth, true), Play::Shoot([x, _]) if x < 0.5));
+        assert!(matches!(choose(&scene, mouth, true,&[]), Play::Shoot([x, _]) if x < 0.5));
         let wall = Terrain {
             data: Arc::new(vec![1; 10000]),
             ..mask.clone()
         };
         scene.mask = &wall;
         assert!(matches!(hockey(&scene, mouth), Play::Regular));
-        assert!(matches!(choose(&scene, mouth, true), Play::Regular));
+        assert!(matches!(choose(&scene, mouth, true, &[]), Play::Regular));
     }
 
     #[test]

@@ -83,7 +83,19 @@ fn cost(path: &[Cell], grid: &Grid) -> f32 {
         .sum()
 }
 
-pub(super) fn shortcut(scene: &Scene, frame: &Frame, grid: &Grid, walk: &Path) -> Option<Path> {
+fn activation_cost(height: usize, pace: Option<f64>) -> f32 {
+    pace.map_or(8., |speed| {
+        (speed * height as f64 * 0.85).clamp(5., 14.) as f32
+    })
+}
+
+pub(super) fn shortcut(
+    scene: &Scene,
+    frame: &Frame,
+    grid: &Grid,
+    walk: &Path,
+    pace: Option<f64>,
+) -> Option<Path> {
     if walk.len() < 14 || !scene.mask.data.contains(&8) {
         return None;
     }
@@ -137,7 +149,8 @@ pub(super) fn shortcut(scene: &Scene, frame: &Frame, grid: &Grid, walk: &Path) -
                 continue;
             }
             // Estimated activation time and a margin for uncertain timing, in cells.
-            let total = cost(&approach, &planner.grid) + 8. + cost(&onward, &planner.grid);
+            let wait = activation_cost(grid.h, pace);
+            let total = cost(&approach, &planner.grid) + wait + cost(&onward, &planner.grid);
             if total < best {
                 best = total;
                 choice = Some(approach);
@@ -154,6 +167,8 @@ mod tests {
 
     #[test]
     fn floor_costs_change_route_timing() {
+        assert!(activation_cost(40, Some(0.14)) < activation_cost(40, Some(0.35)));
+        assert_eq!(activation_cost(40, None), 8.);
         let grid = Grid {
             w: 3,
             h: 2,
@@ -192,7 +207,7 @@ mod tests {
         let walk: Path = (4..36).map(|x| [x, 20]).collect();
         let mut pixels = [220, 40, 20].repeat(1600);
         let blue = Frame::bgr(40, 40, pixels.clone()).unwrap();
-        let route = shortcut(&scene, &blue, &grid, &walk).unwrap();
+        let route = shortcut(&scene, &blue, &grid, &walk, None).unwrap();
         assert_eq!(route.last(), Some(&[7, 20]));
         for row in pixels.as_chunks_mut::<120>().0 {
             row[90..99].copy_from_slice(&[0, 240, 40].repeat(3));
@@ -215,6 +230,6 @@ mod tests {
         };
         assert_eq!(pads(&dual_scene, &dual, &grid).len(), 2);
         let mixed = Frame::bgr(40, 40, pixels).unwrap();
-        assert!(shortcut(&scene, &mixed, &grid, &walk).is_none());
+        assert!(shortcut(&scene, &mixed, &grid, &walk, None).is_none());
     }
 }
