@@ -145,7 +145,7 @@ mod tests {
         let blue = Frame::bgr(40, 40, pixels.clone()).unwrap();
         let route = shortcut(&scene, &blue, &grid, &walk).unwrap();
         assert_eq!(route.last(), Some(&[7, 20]));
-        for row in pixels.chunks_exact_mut(120) {
+        for row in pixels.as_chunks_mut::<120>().0 {
             row[90..99].copy_from_slice(&[0, 240, 40].repeat(3));
         }
         let mixed = Frame::bgr(40, 40, pixels).unwrap();
