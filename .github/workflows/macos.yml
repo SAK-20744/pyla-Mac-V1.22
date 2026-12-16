@@ -18,14 +18,19 @@ jobs:
         include:
           - runner: macos-15
             arch: arm64
+          - runner: macos-15-intel
+            arch: x86_64
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-node@v6
         with:
           node-version: '24'
-      - run: test "$(uname -m)" = arm64
+      - run: test "$(uname -m)" = "${{ matrix.arch }}"
       - run: command -v nasm || brew install nasm
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          key: ${{ runner.os }}-${{ runner.arch }}
       - run: npm ci --prefix desktop
       - run: cargo xtask test
       - run: cargo xtask package
