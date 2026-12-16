@@ -183,7 +183,9 @@ export function SettingsPanel({
     ? gamePackages : [...gamePackages, [gamePackage, gamePackage]];
 
   function update(key, value) {
-    setProfile(stringify({ ...doc, [key]: value }));
+    const next = { ...doc, [key]: value };
+    if (value === undefined) delete next[key];
+    setProfile(stringify(next));
   }
   const number = (key, label, initial, constraints) => (
     <NumberSetting
@@ -282,12 +284,24 @@ export function SettingsPanel({
           <p className="hint">
             {t("Releases idle models between matches. The first menu read after combat can take longer.")}
           </p>
+          <label className="checkbox-label">
+            <Checkbox
+              checked={doc.objective_confidence != null}
+              onCheckedChange={(checked) => update("objective_confidence", checked ? doc.confidence ?? 0.7 : undefined)}
+            />
+            {t("Use a separate threshold for objectives")}
+          </label>
           <div className="fields">
             {number("threads", t("CPU inference threads"), 4, { min: 1, max: 32 })}
             {number("combat_fps", t("Combat FPS"), 20, { min: 1, max: 60 })}
             {number("menu_fps", t("Menu FPS"), 4, { min: 1, max: 10 })}
             {number("ocr_threads", t("Menu OCR threads"), 2, { min: 1, max: 3 })}
             {number("confidence", t("Detection confidence"), 0.7, {
+              min: 0.01,
+              max: 0.99,
+              step: 0.01,
+            })}
+            {doc.objective_confidence != null && number("objective_confidence", t("Objective confidence"), doc.confidence ?? 0.7, {
               min: 0.01,
               max: 0.99,
               step: 0.01,
@@ -353,6 +367,7 @@ export function SettingsPanel({
           </p>
           <div className="form-stack">
             {[
+              ["smooth_movement", t("Smooth movement"), true],
               ["resume_queue", t("Resume unfinished queue on this device")],
               ["play_again_on_win", t("Play again after a win")],
               ["press_showdown_exit", t("Exit Showdown after elimination"), true],

@@ -90,6 +90,30 @@ impl Sandbox {
             "desktop/tests/fixtures/training-controls.png",
             temp.join("training.png"),
         )?;
+        fs::write(
+            temp.join("bot_config.toml"),
+            "entity_detection_confidence = 0.7\ngamemode_elements_confidence = 0.5\n",
+        )?;
+        fs::write(temp.join("debug_settings.toml"), "cpu_or_gpu = 'cpu'\n")?;
+        self.run(
+            &self.app,
+            &["import-pyla", ".", "--output", "converted.toml"],
+            &[],
+        )?;
+        let summary = self.json(&[
+            "replay",
+            "training.png",
+            "--config",
+            "converted.toml",
+            "--summary",
+        ])?;
+        ensure!(
+            summary["frames"] == 1
+                && summary["frames_with_player"] == 1
+                && summary["provider_frames"]["CPUExecutionProvider"] == 1
+                && summary["processing_ms"]["p95"].is_number(),
+            "Imported profile failed offline replay: {summary}"
+        );
         let profile = r#"provider = "cpu"
 threads = 2
 confidence = 0.3

@@ -1,7 +1,7 @@
 use alyp_engine::{
     frame::Frame,
     settings::Settings,
-    strategy::{Strategy, Tick, super_target},
+    strategy::{Mode, Strategy, Tick, super_target},
     vision::{Detection, Terrain},
 };
 use serde_json::{Value, json};
@@ -34,6 +34,8 @@ fn reference_strategy() -> anyhow::Result<()> {
     assert_eq!(lines.lines().count(), 1600);
     let mut current = usize::MAX;
     let mut engine = Strategy::default();
+    let mut smooth = Strategy::default();
+    let mut angled = 0;
     let mut source = None;
     let mut mismatch = 0;
     for (i, line) in lines.lines().enumerate() {
@@ -76,6 +78,7 @@ fn reference_strategy() -> anyhow::Result<()> {
             ));
             current = s;
             engine = Strategy::default();
+            smooth = Strategy::default();
         }
         let (frame, mask) = source.as_ref().unwrap();
         let objects: Vec<_> = objects
@@ -100,10 +103,11 @@ fn reference_strategy() -> anyhow::Result<()> {
             })
             .collect();
         let settings = Settings {
+            smooth_movement: false,
             custom_priorities: priorities,
             ..Default::default()
         };
-        let output = engine.decide(&Tick {
+        let tick = Tick {
             frame,
             objects: &objects,
             terrain: Some(mask),
@@ -111,9 +115,31 @@ fn reference_strategy() -> anyhow::Result<()> {
             settings: &settings,
             now,
             captured_at: now - 0.01,
-            showdown: mode.ends_with("showdown"),
-            ball: mode == "brawl_ball",
+            mode: if mode.ends_with("showdown") {
+                Mode::Showdown
+            } else {
+                Mode::resolve(&mode, false, &objects)
+            },
+        };
+        let output = engine.decide(&tick)?;
+        let continuous = smooth.decide(&Tick {
+            mode: Mode::resolve(&mode, false, &objects),
+            settings: &Settings {
+                smooth_movement: true,
+                ..settings.clone()
+            },
+            ..tick
         })?;
+        smooth.movement(continuous.direction, now);
+        if let Some([dx, dy]) = continuous.direction {
+            assert!(
+                (dx.hypot(dy) - 1.).abs() < 1e-8,
+                "invalid joystick at frame {i}"
+            );
+            if dx.abs().min(dy.abs()) > 1e-5 && (dx.abs() - dy.abs()).abs() > 1e-5 {
+                angled += 1;
+            }
+        }
         let aim = super_target(
             &objects,
             mask,
@@ -140,5 +166,6 @@ fn reference_strategy() -> anyhow::Result<()> {
         }
     }
     assert_eq!(mismatch, 0);
+    assert!(angled > 0);
     Ok(())
 }

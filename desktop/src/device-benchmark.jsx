@@ -3,27 +3,31 @@ import { Gauge } from "lucide-react";
 import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
 import { PanelState } from "./panel-state";
-import { t } from "./i18n";
+import { formatNumber, t } from "./i18n";
 
 function Report({ result }) {
   const {
     serial, capture, capture_fps: fps, width, height, first_frame_ms: first, visible, adb_ms: adb,
+    longest_gap_ms: gap, over_budget: slow,
     provider, load_ms: load, median_ms: median, p95_ms: p95, samples, target_fps: target,
   } = result;
   const ms = value => t("{value} ms", { value });
+  const limit = 1000 / target;
   const rows = [
     [t("Capture"), capture === "video" ? "H.264" : "PNG"],
     [t("Viewport"), width + " × " + height],
     [t("ADB round trip"), adb == null ? t("Unavailable") : ms(adb)],
     [t("Game window"), visible ? t("In focus") : t("In background")],
     [t("First frame"), ms(first)],
-    [t("Capture rate"), fps == null ? t("Unavailable") : fps + " FPS"],
+    [t("Capture rate"), fps == null ? t("Unavailable") : formatNumber(fps) + " FPS"],
+    [t("Longest capture gap"), gap == null ? t("Unavailable") : ms(gap)],
     [t("Inference"), provider.replace("ExecutionProvider", "")],
     [t("Model warmup"), ms(load)],
     [t("Median inference"), ms(median)],
     [t("95th percentile"), ms(p95)],
+    [t("Inferences over {limit} ms", { limit: formatNumber(limit, { maximumFractionDigits: 1 }) }),
+      slow == null ? t("Unavailable") : formatNumber(slow) + " / " + formatNumber(samples)],
   ];
-  const limit = 1000 / target;
   let note;
   if (fps == null) note = t("Only one frame arrived. Try again with movement on screen.");
   else if (median > limit) note = t("Vision takes longer than the {fps} FPS budget. Try another inference provider.", { fps: target });

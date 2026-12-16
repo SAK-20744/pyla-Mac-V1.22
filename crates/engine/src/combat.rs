@@ -87,7 +87,7 @@ fn super_aim(tick: &Tick) -> Option<Point> {
         tick.terrain?,
         tick.frame.ratio(),
         tick.entry,
-        tick.showdown,
+        tick.mode.showdown(),
     )
 }
 

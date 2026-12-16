@@ -69,6 +69,12 @@ enum Command {
         #[arg(long)]
         output: PathBuf,
     },
+    #[command(about = "Convert supported Pyla settings to a new Alyp profile")]
+    ImportPyla {
+        folder: PathBuf,
+        #[arg(long)]
+        output: PathBuf,
+    },
     #[command(about = "Show recent matches")]
     History,
     #[command(about = "Measure local inference on an image, video or recording")]
@@ -89,6 +95,11 @@ enum Command {
     },
     #[command(about = "Analyze an image, video or recording")]
     Replay {
+        #[arg(
+            long,
+            help = "Emit one aggregate JSON report instead of per-frame JSONL"
+        )]
+        summary: bool,
         source: PathBuf,
         #[arg(long)]
         output: Option<PathBuf>,
@@ -273,6 +284,17 @@ pub fn run() -> Result<()> {
             "{}",
             Adb::new(&paths)?.connect(&address, &Cancel::default())?.0
         ),
+        Command::ImportPyla { folder, output } => {
+            let profile = alyp_engine::pyla::import(&folder)?.save(None)?;
+            let parent = output
+                .parent()
+                .filter(|p| !p.as_os_str().is_empty())
+                .unwrap_or(std::path::Path::new("."));
+            let mut temp = tempfile::NamedTempFile::new_in(parent)?;
+            std::io::Write::write_all(&mut temp, profile.as_bytes())?;
+            temp.persist_noclobber(output)?;
+            eprintln!("Imported supported settings only. Check controls and queue before use.");
+        }
         Command::History => history_list(&paths)?,
         Command::Benchmark(options) => {
             let report = crate::benchmark::run(&paths, config.as_deref(), options)?;
@@ -295,13 +317,18 @@ pub fn run() -> Result<()> {
             )?;
             println!("{}", serde_json::to_string_pretty(&report)?);
         }
-        Command::Replay { source, output } => {
+        Command::Replay {
+            source,
+            output,
+            summary,
+        } => {
             replay::run(
                 &paths,
                 &source,
                 output.as_deref(),
                 config.as_deref(),
                 std::io::stdout().lock(),
+                summary,
             )?;
         }
         Command::Calibrate {

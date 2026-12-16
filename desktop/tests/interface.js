@@ -94,6 +94,25 @@ async (session) => {
     const game = '[aria-label="Game app"]';
     await until(() => find(game), "Game app setting is missing");
     check(find(game).textContent.trim() === "Brawl Stars", "Unexpected default package");
+    const toggle = label => byName(".device-settings .checkbox-label", label)?.querySelector('[role="checkbox"]');
+    const movement = () => toggle("Smooth movement");
+    const separate = () => toggle("Use a separate threshold for objectives");
+    const threshold = () => byName(".device-settings label", "Objective confidence")?.querySelector("input");
+    check(movement()?.getAttribute("aria-checked") === "true", "Smooth movement should be on by default");
+    movement().click();
+    await until(() => movement().getAttribute("aria-checked") === "false", "Cannot disable smooth movement");
+    movement().click();
+    await until(() => movement().getAttribute("aria-checked") === "true", "Cannot enable smooth movement");
+    check(separate() && !threshold(), "Objective threshold should inherit detection confidence");
+    separate().click();
+    await until(threshold, "Missing objective threshold");
+    check(threshold().value === byName(".device-settings label", "Detection confidence").querySelector("input").value,
+      "Objective threshold did not inherit the current confidence");
+    fill(threshold(), "0.53");
+    await until(() => threshold().value === "0.53", "Cannot change objective threshold");
+    separate().click();
+    await until(() => !threshold(), "Cannot restore shared confidence");
+    check(!(await api("init")).profile.includes("objective_confidence"), "Objective threshold still saved");
     await choose(game, "Brawl Stars (BSD)");
     await choose(game, "Brawl Stars");
     advanced.click();
@@ -127,8 +146,10 @@ async (session) => {
     const trigger = () => find(".language-setting button");
     const search = () => find(".language-search input");
     const open = async () => {
+      await until(() => trigger()?.disabled === false, "Language picker stayed disabled");
       trigger().click();
-      await until(() => search() && document.activeElement === search(), "Language search did not get focus");
+      await until(search, "Language picker did not open");
+      await until(() => document.activeElement === search(), "Language search did not get focus");
       check(search().value === "", "Previous language search still present");
       const box = find(".language-popup").getBoundingClientRect();
       check(box.top >= -1 && box.bottom <= innerHeight + 1, "Language picker outside window");
@@ -205,6 +226,9 @@ async (session) => {
     const metric = name => times.find(el => el.textContent === name)?.nextElementSibling?.textContent;
     check(/^\d+(\.\d+)? ms$/.test(metric("ADB round trip")), "Missing ADB timing");
     check(metric("Game window") === "In focus", "Missing game visibility");
+    check(metric("Longest capture gap"), "Missing capture gap");
+    const overBudget = times.find(el => el.textContent.startsWith("Inferences over "));
+    check(/^\d+ \/ \d+$/.test(overBudget?.nextElementSibling?.textContent), "Missing inference count");
     find('.device-benchmark [aria-label="Close dialog"]').click();
     await until(() => !find(".device-benchmark"), "Benchmark did not close");
     await navigate("Dashboard");
@@ -275,6 +299,12 @@ async (session) => {
     const lines = () => [...document.querySelectorAll(".console-message")];
     await until(() => lines().length === 200, "Recent log page");
     check(lines().at(-1).textContent === "Event 206", "Latest event missing");
+    find('.console-session [aria-label="Session summary"]').click();
+    await until(() => find(".session-report dd")?.textContent === "206", "Summary missed the older page");
+    const summary = find(".session-summary");
+    check(summary.scrollWidth <= summary.clientWidth + 1, "Session summary overflows");
+    find('.session-summary [aria-label="Close dialog"]').click();
+    await until(() => !find(".session-summary"), "Session summary stuck");
     byName(".console-bar button", "Older").click();
     await until(() => lines().length === 6 && lines()[0].textContent === "Event 1", "Older log page");
     byName(".console-bar button", "Newer").click();

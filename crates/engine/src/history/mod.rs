@@ -1,3 +1,4 @@
+mod diagnostics;
 pub mod events;
 mod exchange;
 mod hash;

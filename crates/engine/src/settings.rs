@@ -128,6 +128,16 @@ impl Default for Entry {
 }
 
 impl Entry {
+    pub(crate) fn safe_range(&self) -> f64 {
+        if self.retreat_range > 0. {
+            self.retreat_range
+        } else if self.style == "survive" {
+            self.reach * 0.7
+        } else {
+            self.reach * 0.45
+        }
+    }
+
     pub fn targeted(&self) -> bool {
         self.matches > 0 || self.wins > 0 || self.trophies > 0
     }
@@ -181,6 +191,8 @@ pub struct Settings {
     pub menu_fps: u32,
     pub minutes: f64,
     pub confidence: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub objective_confidence: Option<f64>,
     pub max_frame_age: f64,
     pub controls: Controls,
     pub queue: Vec<Entry>,
@@ -207,6 +219,7 @@ pub struct Settings {
     pub player_tag: String,
     pub game_mode: String,
     pub pyla_styles: BTreeMap<String, String>,
+    pub smooth_movement: bool,
     pub custom_priorities: [String; 5],
     #[serde(skip_serializing_if = "Option::is_none")]
     pub default_playstyle: Option<String>,
@@ -223,6 +236,7 @@ impl Default for Settings {
             menu_fps: 4,
             minutes: 0.,
             confidence: 0.7,
+            objective_confidence: None,
             max_frame_age: 0.7,
             controls: BUTTONS.map(String::from).into_iter().zip(POINTS).collect(),
             queue: vec![Entry::default()],
@@ -249,6 +263,7 @@ impl Default for Settings {
             player_tag: String::new(),
             game_mode: "auto".into(),
             pyla_styles: BTreeMap::new(),
+            smooth_movement: true,
             custom_priorities: PRIORITIES.map(String::from),
             default_playstyle: None,
             brawler_playstyles: BTreeMap::new(),
@@ -274,6 +289,7 @@ impl Settings {
         let mut profile: toml::Table = toml::from_str(raw.trim_start_matches('\u{feff}'))
             .map_err(|e: toml::de::Error| anyhow::anyhow!("Invalid profile. {}", e.message()))?;
         let defaults = toml::Table::try_from(Self::default())?;
+        profile.remove("objective_confidence");
         profile.retain(|key, _| {
             matches!(
                 key,
@@ -413,7 +429,8 @@ impl Settings {
             self.minutes.is_finite()
                 && self.minutes >= 0.
                 && self.confidence > 0.
-                && self.confidence < 1.,
+                && self.confidence < 1.
+                && self.objective_confidence.is_none_or(|v| v > 0. && v < 1.),
             "Invalid duration or confidence threshold"
         );
         ensure!(
@@ -663,7 +680,7 @@ brawler = "Colt"
 wins = 5
 "##;
         let raw = format!(
-            "threads=1\nprovider='cpu'\nconfidence=0.42\nrecord_trace=true\nviewport=[0.1,0.1,0.9,0.9]\ntrophy_region=[0.9,0.1,0.1,0.2]\n{content}"
+            "threads=1\nprovider='cpu'\nconfidence=0.42\nobjective_confidence=0.43\nsmooth_movement=false\nrecord_trace=true\nviewport=[0.1,0.1,0.9,0.9]\ntrophy_region=[0.9,0.1,0.1,0.2]\n{content}"
         );
         let reset = Settings::reset_preferences(&raw)?;
         assert_eq!(Settings::parse(&reset)?, Settings::parse(content)?);

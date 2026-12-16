@@ -57,6 +57,7 @@ fn measure_with(paths: &Paths, serial: &str, settings: Settings, cancel: Cancel)
     let (mut stamp, mut frame) = stream.next(-1.).context("No first frame from Android")?;
     let first = millis(start);
     let mut sample = Instant::now();
+    let mut longest_gap = Duration::ZERO;
     let mut counters = stream.counters();
     let mut initial = counters.used;
     let mut elapsed = Duration::ZERO;
@@ -70,9 +71,13 @@ fn measure_with(paths: &Paths, serial: &str, settings: Settings, cancel: Cancel)
         if current.backend != counters.backend {
             sample = Instant::now();
             initial = current.used;
+            longest_gap = Duration::ZERO;
+            elapsed = Duration::ZERO;
         }
         counters = current;
-        elapsed = sample.elapsed();
+        let next = sample.elapsed();
+        longest_gap = longest_gap.max(next.saturating_sub(elapsed));
+        elapsed = next;
     }
     drop(stream);
     cancel.check()?;
@@ -108,6 +113,8 @@ fn measure_with(paths: &Paths, serial: &str, settings: Settings, cancel: Cancel)
         "width":frame.w, "height":frame.h,
         "capture":counters.backend, "capture_fps":fps,
         "first_frame_ms":first,
+        "longest_gap_ms":fps.map(|_| (longest_gap.as_secs_f64()*10000.).round()/10.),
+        "over_budget":times.iter().filter(|&&ms| ms*f64::from(settings.combat_fps)>1000.).count(),
         "provider":model.provider().name(),
         "load_ms":ready,
         "samples":times.len(),

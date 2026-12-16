@@ -80,6 +80,9 @@ pub(super) fn rows(
 }
 
 pub fn query(db: &Connection, data: &Value, language: Language) -> Result<Value> {
+    if let Some(run) = super::optional_text(data, "summary", 128, "session ID")? {
+        return super::diagnostics::summary(db, run, language);
+    }
     if data.get("revision").is_none() {
         return Ok(json!(rows(db, data, 200, false, language)?));
     }

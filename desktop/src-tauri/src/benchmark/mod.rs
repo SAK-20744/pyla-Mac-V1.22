@@ -9,8 +9,8 @@ use alyp_engine::{
     paths::Paths,
     replay::Source,
     runtime::{self, Runtime},
-    settings::{BRAWL_BALL, DUO, GAME_MODES, SOLO, Settings, TRIO},
-    strategy::{Strategy, Tick},
+    settings::{GAME_MODES, Settings, TRIO},
+    strategy::{Mode, Strategy, Tick},
     vision::{Terrain, Vision},
 };
 use anyhow::{Context, Result, ensure};
@@ -142,7 +142,7 @@ struct Measurements {
 }
 
 impl Measurements {
-    fn finish(mut self) -> Result<Value> {
+    fn finish(mut self, target_fps: u32) -> Result<Value> {
         ensure!(!self.wall.is_empty(), "No frames after warmup");
         for samples in [&mut self.vision, &mut self.decisions, &mut self.wall] {
             samples.sort_unstable_by(f64::total_cmp);
@@ -150,6 +150,9 @@ impl Measurements {
         let count = self.wall.len();
         Ok(json!({
             "frames": count,
+            "target_fps":target_fps,
+            "frames_over_budget":self.wall.iter().filter(|&&ms|ms*f64::from(target_fps)>1000.).count(),
+            "p99_ms": percentile(&self.wall,0.99),
             "mean_ms": round(self.wall.iter().sum::<f64>() / count as f64),
             "median_ms": percentile(&self.wall, 0.5),
             "p95_ms": percentile(&self.wall, 0.95),
@@ -310,9 +313,7 @@ pub fn run(paths: &Paths, profile: Option<&Path>, args: Options) -> Result<Value
                 settings: &settings,
                 now,
                 captured_at: captured,
-                showdown: matches!(mode, SOLO | DUO | TRIO)
-                    || mode == "auto" && record["showdown_hud"] == true,
-                ball: mode == BRAWL_BALL,
+                mode: Mode::resolve(mode, record["showdown_hud"] == true, &objects),
             };
             let before = Instant::now();
             simulation.step(&tick, args.verify_terrain)?;
@@ -382,7 +383,7 @@ pub fn run(paths: &Paths, profile: Option<&Path>, args: Options) -> Result<Value
         }));
     }
     let peak = stats.peak;
-    let mut result = stats.finish()?;
+    let mut result = stats.finish(settings.combat_fps)?;
     let fields = result.as_object_mut().unwrap();
     fields.insert("os".into(), stats::system().into());
     fields.insert("timestamped_frames".into(), timestamped.into());

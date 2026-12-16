@@ -11,7 +11,12 @@ width_ratio = width / 1920
 seconds_to_hold_attack_after_reaching_max = 0
 movement = (0, 0)
 actions = []
+options = {}
 enemy_data = enemy_brawler_data + enemy_spawnable_data
+
+
+def globals():
+    return {"walls_list": walls}
 
 
 def attack(touch_up=True, touch_down=True):
@@ -161,3 +166,26 @@ def rotate_movement(move_str, angle_radian):
 
 time_now = time.time
 random_int = random.randint
+
+
+def find_power_cubes():
+    return [tuple(point) for point in objective_points["power_cube"]]
+
+
+def find_boxes():
+    return [tuple(point) for point in objective_points["box"]]
+
+
+def find_ball():
+    balls = objective_points["ball"]
+    return tuple(balls[0]) if balls else None
+
+
+def find_teammate_indicators():
+    return [tuple(point) for point in objective_points["teammate_indicator"]]
+
+
+def is_in_bush(point):
+    x, y = point
+    return any(left <= x < right and top <= y < bottom
+               for left, top, right, bottom in bushes)

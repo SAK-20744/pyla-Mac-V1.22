@@ -678,9 +678,10 @@ main > header {
 .debug-placeholder { display: grid; justify-items: center; gap: 12px; text-align: center; padding: 18px; }
 .page .debug-placeholder p { margin: 0; }
 .debug-metrics { border-top: 1px solid var(--border); }
-.device-benchmark { width: min(100%, 34rem); }
-.device-benchmark .panel-state { min-height: 12rem; }
-.benchmark-result {
+.device-benchmark, .session-summary { width: min(100%, 34rem); max-height: 100%; }
+.device-benchmark .panel-state, .session-summary .panel-state { min-height: 12rem; }
+.session-report, .benchmark-result {
+  overflow: auto;
   display: grid;
   gap: 14px;
   padding: 18px 20px 20px;
@@ -2708,6 +2709,18 @@ th {
   flex: none;
   color: var(--muted-foreground);
 }
+.console-session header:has(button) { padding-block: 4px; }
+.session-report section h3 { font-size: 13px; font-weight: 600; margin: 0 0 8px; }
+.session-report section dl { margin: 0; }
+.session-report section dl div {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  padding-block: 6px;
+  border-top: 1px solid var(--border);
+  gap: 16px;
+}
+.session-report section dd { margin: 0; font-variant-numeric: tabular-nums; }
 .console-lines {
   margin: 0;
   padding: 0;

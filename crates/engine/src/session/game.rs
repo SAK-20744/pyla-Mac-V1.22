@@ -16,8 +16,8 @@ use crate::{
     paths::Paths,
     recording::Recorder,
     runtime::{Provider, Runtime, select_runtime},
-    settings::{BRAWL_BALL, MENU_MAX_AGE},
-    strategy::{Strategy, Tick},
+    settings::MENU_MAX_AGE,
+    strategy::{Mode, Strategy, Tick},
     vision::Vision,
 };
 use anyhow::Result;
@@ -282,8 +282,7 @@ impl Game {
             settings,
             now: at,
             captured_at: stamp,
-            showdown: battle && menu.in_showdown(&objects),
-            ball: game_mode == BRAWL_BALL,
+            mode: Mode::resolve(&game_mode, battle && menu.in_showdown(&objects), &objects),
         };
         let decision_start = Instant::now();
         let decision = self.strategy.decide(&tick)?;

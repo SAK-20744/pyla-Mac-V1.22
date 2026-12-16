@@ -1,3 +1,5 @@
+mod summary;
+
 use crate::{
     combat::{Combat, SimulatedTouch, Touch},
     frame::{Frame, Resize},
@@ -10,8 +12,8 @@ use crate::{
     paths::Paths,
     recording::Recording,
     runtime::Runtime,
-    settings::{BRAWL_BALL, GAME_MODES, Point, Settings, TRIO},
-    strategy::{Strategy, Tick},
+    settings::{GAME_MODES, Point, Settings, TRIO},
+    strategy::{Mode, Strategy, Tick},
     vision::Vision,
 };
 use anyhow::{Context, Result, ensure};
@@ -242,6 +244,7 @@ pub fn run(
     output: Option<&Path>,
     profile: Option<&Path>,
     mut stream: impl Write,
+    summary_only: bool,
 ) -> Result<usize> {
     if let Some(dest) = output
         && dest.exists()
@@ -269,6 +272,7 @@ pub fn run(
     let mut touch = SimulatedTouch::default();
     let mut first = None;
     let mut count = 0;
+    let mut summary = summary_only.then(summary::Summary::default);
     while let Some((stamp, raw, recorded)) = frames.read()? {
         let elapsed = stamp - *first.get_or_insert(stamp);
         if settings.minutes > 0. && elapsed >= settings.minutes * 60. {
@@ -302,6 +306,7 @@ pub fn run(
             menu.cancel_reward(&mut touch)?;
         }
         let intro = !still && battle && menu.wait_for_intro(&frame, captured, || captured)?;
+        let showdown = battle && menu.in_showdown(&labels);
         let tick = Tick {
             frame: &frame,
             objects: if intro { &[] } else { &labels },
@@ -310,8 +315,7 @@ pub fn run(
             settings: &settings,
             now,
             captured_at: captured,
-            showdown: battle && menu.in_showdown(&labels),
-            ball: menu.game_mode == BRAWL_BALL,
+            mode: Mode::resolve(&menu.game_mode, showdown, &labels),
         };
         let decision = strategy.decide(&tick)?;
         let mut complete = false;
@@ -352,23 +356,33 @@ pub fn run(
             })
         };
         let ms = (start.elapsed().as_secs_f64() * 100000.).round_ties_even() / 100.;
-        let mut data = json!({
-            "frame": count,
-            "ms": ms,
-            "time": now,
-            "entry": index + 1,
-            "completed": menu.matches.complete(),
-            "decision": decision,
-            "simulated_controls": touch.actions,
-            "provider": vision.provider().name(),
-            "menu": action,
-            "objects": labels,
-        });
-        if let Some(recorded) = recorded {
-            data["recorded"] = recorded;
+        if let Some(report) = &mut summary {
+            report.observe(
+                ms,
+                settings.combat_fps,
+                vision.provider().name(),
+                &labels,
+                terrain.is_some(),
+            );
+        } else {
+            let mut data = json!({
+                "frame": count,
+                "ms": ms,
+                "time": now,
+                "entry": index + 1,
+                "completed": menu.matches.complete(),
+                "decision": decision,
+                "simulated_controls": touch.actions,
+                "provider": vision.provider().name(),
+                "menu": action,
+                "objects": labels,
+            });
+            if let Some(recorded) = recorded {
+                data["recorded"] = recorded;
+            }
+            serde_json::to_writer(&mut stream, &data)?;
+            stream.write_all(b"\n")?;
         }
-        serde_json::to_writer(&mut stream, &data)?;
-        stream.write_all(b"\n")?;
         count += 1;
         if let Some(writer) = &mut export {
             let img = overlay::render(&frame, &labels, &decision.path, decision.aim, None)?;
@@ -383,6 +397,10 @@ pub fn run(
     ensure!(count > 0, "No readable frames in the input");
     if let Some(export) = export {
         export.finish()?;
+    }
+    if let Some(report) = summary {
+        serde_json::to_writer_pretty(&mut stream, &report.finish(settings.combat_fps))?;
+        stream.write_all(b"\n")?;
     }
     Ok(count)
 }

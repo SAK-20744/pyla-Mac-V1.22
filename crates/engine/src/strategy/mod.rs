@@ -1,13 +1,15 @@
 mod gas;
 mod grid;
+mod motion;
 mod route;
 mod script;
+mod steering;
 mod targets;
 
 use crate::{
     frame::Frame,
     hud,
-    settings::{Entry, Point, Settings},
+    settings::{BRAWL_BALL, DUO, Entry, Point, SOLO, Settings, TRIO},
     vision::{Detection, Terrain},
 };
 use anyhow::Result;
@@ -16,7 +18,7 @@ use route::{Path, Planner, Route};
 pub(crate) use script::check_worker;
 pub use script::import;
 use std::sync::Arc;
-use targets::{Scene, Targets};
+use targets::{Scene, Targets, Tracker};
 pub use targets::{player, super_target};
 
 #[derive(Default, Debug, serde::Serialize)]
@@ -42,6 +44,39 @@ fn unit([x, y]: Point) -> Option<Point> {
     (d > 1e-5).then(|| [x / d, y / d])
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    Auto,
+    Ball,
+    Showdown,
+    TeamShowdown,
+}
+
+impl Mode {
+    pub fn resolve(name: &str, showdown_hud: bool, objects: &[Detection]) -> Self {
+        match name {
+            BRAWL_BALL => Self::Ball,
+            DUO | TRIO => Self::TeamShowdown,
+            SOLO => Self::Showdown,
+            _ if showdown_hud => {
+                if objects
+                    .iter()
+                    .any(|o| matches!(o.label, "teammate" | "teammate_indicator"))
+                {
+                    Self::TeamShowdown
+                } else {
+                    Self::Showdown
+                }
+            }
+            _ => Self::Auto,
+        }
+    }
+
+    pub(crate) fn showdown(self) -> bool {
+        matches!(self, Self::Showdown | Self::TeamShowdown)
+    }
+}
+
 pub struct Tick<'a> {
     pub frame: &'a Frame,
     pub objects: &'a [Detection],
@@ -50,13 +85,19 @@ pub struct Tick<'a> {
     pub settings: &'a Settings,
     pub now: f64,
     pub captured_at: f64,
-    pub showdown: bool,
-    pub ball: bool,
+    pub mode: Mode,
+}
+
+impl Tick<'_> {
+    fn team_support(&self) -> bool {
+        self.mode == Mode::TeamShowdown && self.entry.style == "support"
+    }
 }
 
 #[derive(Default)]
 pub struct Strategy {
-    target: Option<(Detection, f64)>,
+    tracker: Tracker,
+    cube: Option<(Point, f64)>,
     possession: Option<f64>,
     movement: Movement,
     reduction: Reduction,
@@ -66,6 +107,7 @@ pub struct Strategy {
 
 #[derive(Default)]
 struct Movement {
+    heading: Option<steering::Heading>,
     last: Option<f64>,
     reference: Option<(Point, Arc<Grid>)>,
     since: f64,
@@ -99,7 +141,58 @@ struct Objective {
 }
 
 impl Objective {
-    fn choose(scene: &Scene, planner: &mut Planner, origin: Cell) -> Option<Self> {
+    fn resume_cube(
+        scene: &Scene,
+        planner: &mut Planner,
+        origin: Cell,
+        point: Point,
+    ) -> Option<Self> {
+        let cell = planner.grid.cell(point);
+        if cell == origin
+            || scene.distance(point) > 0.32
+            || !steering::clear_path(&planner.grid, scene, point)
+        {
+            return None;
+        }
+        let path = planner.find(origin, Route::Nearest(vec![cell]));
+        (path.last() == Some(&cell)).then_some(Self {
+            target: Some("power_cube"),
+            point: Some(point),
+            path,
+            alongside: false,
+        })
+    }
+
+    fn choose(
+        scene: &Scene,
+        planner: &mut Planner,
+        origin: Cell,
+        tick: &Tick,
+        previous: Option<(Point, f64)>,
+        cube: &mut Option<(Point, f64)>,
+    ) -> Option<Self> {
+        let goal = Self::visible(scene, planner, origin);
+        if !tick.team_support() {
+            return goal;
+        }
+        if let Some(found) = goal {
+            if found.target == Some("power_cube") {
+                *cube = found.point.map(|p| (p, tick.captured_at));
+            }
+            return Some(found);
+        }
+        let (point, seen) = previous?;
+        if !(0.0..=0.25).contains(&(tick.captured_at - seen))
+            || scene.objects.iter().any(|o| o.label == "power_cube")
+        {
+            return None;
+        }
+        let resumed = Self::resume_cube(scene, planner, origin, point)?;
+        *cube = previous;
+        Some(resumed)
+    }
+
+    fn visible(scene: &Scene, planner: &mut Planner, origin: Cell) -> Option<Self> {
         let contact = scene.contact();
         let mut points = std::collections::BTreeMap::new();
         for obj in scene.objects {
@@ -189,7 +282,7 @@ fn choose_destination(
             .selected
             .filter(|o| aim.is_some() && o.label != "box");
         if let (Some(foe), Some([ax, ay])) = (opponent, aim)
-            && scene.distance(foe.point) < tick.entry.reach * 0.9
+            && (tick.team_support() || scene.distance(foe.point) < tick.entry.reach * 0.9)
         {
             let shift = if (tick.now / 1.4) as u64 % 2 == 1 {
                 0.16
@@ -201,11 +294,14 @@ fn choose_destination(
                 "Moving and firing",
             ));
         }
+        if tick.team_support() {
+            return None;
+        }
         opponent
             .or(targets.foe)
             .map(|foe| Destination(foe.point, "Closing distance"))
     };
-    let explore = if tick.showdown && scene.distance([0.5, 0.5]) > 0.1 {
+    let explore = if tick.mode.showdown() && scene.distance([0.5, 0.5]) > 0.1 {
         [0.5, 0.5]
     } else {
         [
@@ -380,16 +476,21 @@ impl Strategy {
         if direction.is_none() || self.movement.last.is_none_or(|last| now - last > 0.75) {
             self.movement.reference = None;
         }
+        if direction.is_none() {
+            self.movement.heading = None;
+        }
         self.movement.last = direction.map(|_| now);
     }
 
     pub fn decide(&mut self, tick: &Tick) -> Result<Decision> {
+        let previous_heading = self.movement.heading.take();
+        let previous_cube = self.cube.take();
         if self.script.as_ref().is_some_and(|s| !s.matches(tick)) {
             self.script = None;
         }
         let (Some(actor), Some(mask)) = (player(tick.objects), tick.terrain) else {
             self.movement(None, tick.now);
-            self.target = None;
+            self.tracker = Tracker::default();
             self.possession = None;
             return Ok(Decision {
                 reason: "Player not detected".into(),
@@ -397,14 +498,16 @@ impl Strategy {
             });
         };
         let excluded = |o: &Detection| {
-            if tick.ball {
+            if tick.mode == Mode::Ball {
                 matches!(o.label, "power_cube" | "box")
             } else {
-                tick.showdown && o.label == "ball"
+                tick.mode.showdown() && o.label == "ball"
             }
         };
         let filtered;
-        let objects = if (tick.ball || tick.showdown) && tick.objects.iter().any(excluded) {
+        let objects = if (tick.mode == Mode::Ball || tick.mode.showdown())
+            && tick.objects.iter().any(excluded)
+        {
             filtered = tick
                 .objects
                 .iter()
@@ -425,9 +528,9 @@ impl Strategy {
         let now = tick.now;
         let stamp = tick.captured_at;
         let pos = actor.point;
-        let glow = tick.ball && hud::possession(tick.frame);
+        let glow = tick.mode == Mode::Ball && hud::possession(tick.frame);
         let holding = glow
-            || tick.ball
+            || tick.mode == Mode::Ball
                 && self
                     .possession
                     .is_some_and(|last| (0.0..0.24).contains(&(stamp - last)))
@@ -437,7 +540,7 @@ impl Strategy {
         if glow {
             self.possession = Some(stamp);
             if let Some(aim) = scene.pass() {
-                self.target = None;
+                self.tracker = Tracker::default();
                 return Ok(Decision {
                     reason: "Passing to an ally".into(),
                     aim: Some(aim),
@@ -450,26 +553,17 @@ impl Strategy {
         } else if !holding {
             self.possession = None;
         }
-        let avoid_gas = !tick.ball && (tick.showdown || tick.settings.game_mode == "auto");
+        let avoid_gas = tick.mode != Mode::Ball;
         let grid = self.reduction.grid(mask, ratio, avoid_gas);
         let planner = self
             .planner
             .get_or_insert_with(|| Planner::new(grid.clone()));
         planner.update(grid.clone());
-        let tracking = self.target.and_then(|(previous, at)| {
-            let dt = stamp - at;
-            (!holding
-                && tick.entry.projectile_speed > 0.
-                && previous.label == "enemy"
-                && (0.01..=0.25).contains(&dt))
-            .then_some((previous.point, dt))
-        });
-        let targets = scene.select(tick.entry, holding, tracking);
-        self.target = targets.selected.map(|o| (*o, stamp));
+        let targets = self.tracker.select(&scene, tick, holding);
         let origin = grid.cell(pos);
         let retreat = !targets.threats.is_empty();
         let near_gas = grid.gas_distance(origin) <= gas::MARGIN;
-        let check_color = tick.showdown && grid.clearance.is_empty();
+        let check_color = tick.mode.showdown() && grid.clearance.is_empty();
         let mut gas = if check_color {
             hud::gas(tick.frame, actor, false)
         } else {
@@ -510,10 +604,10 @@ impl Strategy {
             decision.path = path.iter().map(|&p| grid.center(p)).collect();
             return Ok(decision);
         }
-        let objective = if !holding && !retreat && gas.is_none() {
-            Objective::choose(&scene, planner, origin)
-        } else {
+        let objective = if holding || retreat || gas.is_some() {
             None
+        } else {
+            Objective::choose(&scene, planner, origin, tick, previous_cube, &mut self.cube)
         };
         let mut dest = choose_destination(
             &scene,
@@ -554,15 +648,33 @@ impl Strategy {
         } else {
             movement_path(planner, &scene, objective, dest, decision.aim)
         };
+        decision.direction = if tick.settings.smooth_movement && gas.is_none() {
+            steering::direction(&grid, &scene, &path, (!retreat).then_some(dest.0))
+        } else {
+            step(&path).and_then(unit)
+        };
+        if tick.settings.smooth_movement
+            && !retreat
+            && !near_gas
+            && gas.is_none()
+            && let Some(desired) = decision.direction
+        {
+            let heading =
+                steering::Heading::update(previous_heading, desired, stamp, &grid, &scene);
+            decision.direction = Some(heading.direction);
+            self.movement.heading = Some(heading);
+        }
         if check_color {
-            gas = cloud(&scene, tick.frame, gas, step(&path));
+            gas = cloud(&scene, tick.frame, gas, decision.direction);
         }
         if let Some(danger) = gas {
+            self.movement.heading = None;
+            self.cube = None;
             path = escape(planner, &scene, &targets.threats, danger, true);
             dest.1 = "Avoiding Showdown gas";
+            decision.direction = step(&path).and_then(unit);
         }
         decision.reason = dest.1.into();
-        decision.direction = step(&path).and_then(unit);
         decision.path = path.iter().map(|&p| grid.center(p)).collect();
         Ok(decision)
     }

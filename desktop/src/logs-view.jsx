@@ -1,6 +1,7 @@
 ﻿import React, { useEffect, useLayoutEffect, useState } from "react";
-import { ArrowDownToLine, ChevronLeft, ChevronRight, CircleAlert, Download, FolderOpen, ListFilter, Monitor, RefreshCw } from "lucide-react";
+import { ArrowDownToLine, ChartColumn, ChevronLeft, ChevronRight, CircleAlert, Download, FolderOpen, ListFilter, Monitor, RefreshCw } from "lucide-react";
 import { Button } from "../ui/Button";
+import { Dialog } from "../ui/Dialog";
 import { IconButton } from "../ui/IconButton";
 import { SearchField } from "../ui/SearchField";
 import { Dropdown } from "./dropdown";
@@ -41,6 +42,7 @@ export function Logs({
   const [rows, setRows] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [summary, setSummary] = useState(null);
   const [follow, setFollow] = useState(true);
   const [pages, setPages] = useState([]);
   const [older, setOlder] = useState(null);
@@ -264,7 +266,7 @@ export function Logs({
                 : t("No session events recorded.")}
             </PanelState>
           ) : (
-            <ConsoleSessions rows={rows} search={shownSearch} />
+            <ConsoleSessions rows={rows} search={shownSearch} onSummary={setSummary} />
           )}
         </div>
         <footer className="console-bar">
@@ -307,11 +309,60 @@ export function Logs({
           </div>
         </footer>
       </div>
+      {summary && (
+        <Dialog title={t("Session summary")} className="session-summary" finalFocus={consoleRef}
+          onClose={() => setSummary(null)}>
+          <SessionReport session={summary} request={request} />
+        </Dialog>
+      )}
     </section>
   );
 }
 
-const ConsoleSessions = React.memo(function ConsoleSessions({ rows, search }) {
+function SessionReport({ session, request }) {
+  const [report, setReport] = useState(null);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    let current = true;
+    request("events", { summary: session.run }).then(
+      result => { if (current) setReport(result); },
+      reason => { if (current) setError(errorMessage(reason)); },
+    );
+    return () => { current = false; };
+  }, [session.run, request]);
+
+  if (error) return <PanelState error>{error}</PanelState>;
+  if (!report) return <PanelState loading>{t("Loading events…")}</PanelState>;
+  if (!report.events) return <PanelState>{t("No session events recorded.")}</PanelState>;
+  return (
+    <div className="session-report">
+      <strong>{session.serial || t("Unknown device")}</strong>
+      <dl className="debug-timings">
+        <div><dt>{t("Saved events")}</dt><dd>{formatNumber(report.events)}</dd></div>
+        <div><dt>{t("Errors")}</dt><dd>{formatNumber(report.errors)}</dd></div>
+        <div><dt>{t("Trophy read errors")}</dt><dd>{formatNumber(report.trophy_errors)}</dd></div>
+      </dl>
+      {report.results.length > 0 && (
+        <section>
+          <h3>{t("Match results")}</h3>
+          <dl>{report.results.map(({ label, count }) => (
+            <div key={label}><dt>{label}</dt><dd>{formatNumber(count)}</dd></div>
+          ))}</dl>
+        </section>
+      )}
+      {report.transitions.length > 0 && (
+        <section>
+          <h3>{t("Repeated transitions")}</h3>
+          <dl>{report.transitions.map(({ from, to, count }) => (
+            <div key={from + to}><dt>{from} → {to}</dt><dd>{formatNumber(count)}</dd></div>
+          ))}</dl>
+        </section>
+      )}
+    </div>
+  );
+}
+
+const ConsoleSessions = React.memo(function ConsoleSessions({ rows, search, onSummary }) {
   const groups = React.useRef(null);
   useLayoutEffect(() => {
     const root = groups.current.parentElement;
@@ -350,6 +401,7 @@ const ConsoleSessions = React.memo(function ConsoleSessions({ rows, search }) {
       sessions.push({
         key,
         serial,
+        run,
         time,
         label: Number.isFinite(stamp)
           ? sessionDate(stamp)
@@ -365,9 +417,15 @@ const ConsoleSessions = React.memo(function ConsoleSessions({ rows, search }) {
         <section key={session.key + i} className="console-session">
           <header>
             <span><Monitor size={14} aria-hidden="true" />{session.serial || t("Unknown device")}</span>
-            <time dateTime={session.time} title={t("First event shown")}>
-              {session.label}
-            </time>
+            <div className="tools">
+              <time dateTime={session.time} title={t("First event shown")}>
+                {session.label}
+              </time>
+              {session.run && (
+                <IconButton icon={ChartColumn} label={t("Session summary")}
+                  onClick={() => onSummary({ run: session.run, serial: session.serial })} />
+              )}
+            </div>
           </header>
           <ol className="console-lines">
             {session.rows.map(
