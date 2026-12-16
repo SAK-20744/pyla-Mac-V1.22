@@ -1,8 +1,11 @@
 name: Package macOS
 on:
   workflow_dispatch:
-  push:
-    branches: [macos-desktop]
+  workflow_call:
+    inputs:
+      check_only:
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -12,28 +15,37 @@ env:
   MACOSX_DEPLOYMENT_TARGET: '15.0'
 
 jobs:
-  package:
+  macos:
+    name: macOS (${{ matrix.arch }})
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - runner: macos-latest
-            arch: arm64
-          - runner: macos-15-intel
-            arch: x86_64
-    runs-on: ${{ matrix.runner }}
+        arch: ${{ fromJSON(inputs.check_only && '["arm64"]' || '["arm64", "x86_64"]') }}
+    runs-on: ${{ matrix.arch == 'arm64' && 'macos-latest' || 'macos-15-intel' }}
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-node@v6
         with:
           node-version: '24'
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
       - run: command -v nasm || brew install nasm
       - run: npm ci --prefix desktop
       - run: cargo xtask test
-      - run: cargo xtask package
-      - uses: actions/upload-artifact@v6
+      - if: ${{ !inputs.check_only }}
+        run: cargo xtask package
+      - if: ${{ !inputs.check_only }}
+        uses: actions/upload-artifact@v6
         with:
           name: Alyp-macos-${{ matrix.arch }}
           path: dist/Alyp-macos-${{ matrix.arch }}.zip
           if-no-files-found: error
           compression-level: 0
+      - name: Save crash reports
+        if: failure()
+        uses: actions/upload-artifact@v6
+        with:
+          name: macOS-crash-reports-${{ matrix.arch }}
+          path: ~/Library/Logs/DiagnosticReports/Alyp*.ips
+          if-no-files-found: ignore
+          retention-days: 3

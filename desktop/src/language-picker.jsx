@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, useRef } from "react";
 import { Combobox } from "@base-ui/react/combobox";
 import { Check, ChevronDown, Languages, Search } from "lucide-react";
 import { Button } from "../ui/Button";
@@ -10,6 +10,7 @@ function Flag({ code }) {
 }
 
 export function LanguagePicker({ preference, system, disabled, onChange }) {
+  const search = useRef(null);
   const active = language();
   const items = useMemo(() => languageOptions(system), [active, system]);
   const selected = items.find(item => item.code === preference) ?? items[0];
@@ -41,10 +42,16 @@ export function LanguagePicker({ preference, system, disabled, onChange }) {
         </Combobox.Trigger>
         <Combobox.Portal>
           <Combobox.Positioner align="end" sideOffset={4} className="language-positioner">
-            <Combobox.Popup className="language-popup dropdown-glass" data-slot="popover-popup" aria-labelledby="language-label">
+            <Combobox.Popup
+              className="language-popup dropdown-glass"
+              data-slot="popover-popup"
+              aria-labelledby="language-label"
+              initialFocus={search}
+            >
               <div className="language-search">
                 <Search size={15} aria-hidden="true" />
                 <Combobox.Input
+                  ref={search}
                   aria-label={t("Search languages")}
                   placeholder={t("Search languages")}
                   spellCheck={false}

@@ -30,6 +30,9 @@ zip = { version = "6", default-features = false, features = ["deflate-flate2-zli
 [profile.dev]
 debug = 0
 
+[profile.dev.package.monty]
+opt-level = 1
+
 [profile.test.package.alyp-engine]
 opt-level = 2
 

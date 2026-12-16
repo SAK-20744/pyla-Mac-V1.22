@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-latest, macos-latest]
+        os: [windows-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v6
@@ -34,8 +34,6 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev librsvg2-dev patchelf libayatana-appindicator3-dev build-essential curl file libssl-dev libxdo-dev libclang-dev nasm xvfb xauth
-      - if: runner.os == 'macOS'
-        run: command -v nasm || brew install nasm
       - run: npm ci --prefix desktop
       - if: runner.os == 'Linux'
         run: xvfb-run -a cargo xtask test
@@ -43,5 +41,8 @@ jobs:
         env:
           MSYS2_ROOT: ${{ steps.msys2.outputs.msys2-location }}
         run: cargo xtask test
-      - if: runner.os == 'macOS'
-        run: cargo xtask test
+
+  macos:
+    uses: ./.github/workflows/macos.yml
+    with:
+      check_only: ${{ github.event_name != 'push' || (github.ref != 'refs/heads/main' && github.ref != 'refs/heads/macos-desktop') }}
