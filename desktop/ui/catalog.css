@@ -239,6 +239,7 @@
 }
 .queue-editor .fields:not(.editor-targets, .editor-options) {
   grid-template-columns: repeat(auto-fit, minmax(min(116px, 100%), 1fr));
+  align-items: end;
 }
 .hold-field {
   display: block;

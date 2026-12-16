@@ -25,6 +25,8 @@ fn legacy_workspace(root: &Path) -> Result<()> {
     ];
     for name in [
         "Shelly", "Colt", "Nita", "Penny", "Piper", "Mortis", "Max", "Bibi", "Brock", "Bo", "R-T",
+        "Kit", "Leon", "Rosa", "Spike", "Tara", "Poco", "Pam", "Sandy", "Mandy", "Lou", "Surge",
+        "Willow", "Meg", "Pearl", "Rico", "Squeak", "Tick", "Otis", "Sam",
     ] {
         roster.push(json!({"name":name,"trophies":1250}));
     }
@@ -72,9 +74,13 @@ fn desktop_layout_and_preferences() -> Result<()> {
     alyp_engine::frame::Frame::bgr(640, 360, vec![96; 640 * 360 * 3])?
         .save(&root.join("screen.png"))?;
     legacy_workspace(root)?;
+    fs::write(root.join("offline"), [])?;
     for (i, size) in ["normal", "compact", "wide"].iter().enumerate() {
         if i == 1 {
             populate_history(root)?;
+        }
+        if *size == "wide" {
+            fs::remove_file(root.join("offline"))?;
         }
         let report = root.join("interface.json");
         let mut process = Command::new(env!("CARGO_BIN_EXE_Alyp"))

@@ -29,7 +29,7 @@ export function Dialog({
     >
       <Primitive.Portal>
         <Primitive.Backdrop className={DIALOG_BACKDROP_CLASS} data-slot="dialog-backdrop" />
-        <Primitive.Viewport className="fixed inset-0 z-50 grid place-items-center p-6 [-webkit-app-region:no-drag]">
+        <Primitive.Viewport className="fixed inset-0 z-50 flex items-center justify-center p-6 [-webkit-app-region:no-drag]">
           <Primitive.Popup
             className={
               DIALOG_POPUP_CLASS + " text-popover-foreground " + className
@@ -38,7 +38,7 @@ export function Dialog({
             initialFocus={initialFocus}
             finalFocus={finalFocus}
           >
-            <div className="file-heading">
+            <div className="dialog-heading">
               <Primitive.Title className="text-xl font-semibold">
                 {title}
               </Primitive.Title>

@@ -31,6 +31,47 @@ async (session) => {
     byName('[role="option"]', label).click();
     await until(() => find(selector).textContent.trim() === label, "Option not selected " + label);
   };
+  const checkDialog = (content) => {
+    const dialog = find('[data-slot="dialog-popup"]');
+    const bounds = dialog.getBoundingClientRect();
+    const heading = dialog.querySelector(".dialog-heading");
+    const body = dialog.querySelector(content).getBoundingClientRect();
+    const title = heading.firstElementChild.getBoundingClientRect();
+    const close = heading.querySelector("button").getBoundingClientRect();
+    check(bounds.top >= 0 && bounds.bottom <= innerHeight + 1, "Dialog exceeds window height");
+    check(dialog.scrollWidth <= dialog.clientWidth + 1, "Dialog overflows horizontally");
+    check(Math.abs(body.left - title.left) < 2 && Math.abs(body.right - close.right) < 2,
+      "Misaligned heading in " + heading.textContent);
+    check(body.width > bounds.width - 64, "Unused space in " + heading.textContent);
+  };
+  const checkEmptyQueue = async (navigate) => {
+    const clear = byName(".queue-dock button", "Clear queue");
+    const cancel = () => byName(".confirm-dialog button", "Cancel");
+    clear.click();
+    await until(() => cancel() && document.activeElement === cancel(), "Clear queue did not focus Cancel");
+    checkDialog("p");
+    cancel().click();
+    await until(() => !cancel() && document.activeElement === clear, "Clear queue lost focus");
+    check(!clear.disabled, "Cancelling removed the queue");
+    clear.click();
+    await until(cancel, "Cannot reopen clear confirmation");
+    byName(".confirm-dialog button", "Clear queue").click();
+    await until(() => clear.disabled && !cancel(), "Could not empty the queue");
+    await until(() => document.activeElement === find('.queue-dock [aria-label="Load queue"]'),
+      "Empty queue lost keyboard focus");
+    await navigate("Dashboard");
+    const action = (name) => byName(".dashboard-feedback button", name);
+    await until(() => action("Refresh devices") && action("Choose a brawler"), "Missing setup actions");
+    const feedback = find(".dashboard-feedback");
+    check(feedback.scrollHeight <= feedback.clientHeight + 1, "Dashboard clips setup actions");
+    const start = find(".start-session");
+    check(start.disabled, "Incomplete setup allows starting");
+    const reasons = start.getAttribute("aria-describedby").split(" ");
+    check(reasons.length === 2 && reasons.every(id => document.getElementById(id)?.textContent),
+      "Missing start requirements");
+    action("Choose a brawler").click();
+    await until(() => find(".brawler-catalog"), "Cannot choose a brawler after clearing");
+  };
   const checkQueue = async () => {
     const tile = (index) => find('[data-queue-index="' + index + '"]');
     const name = (index) => tile(index)?.querySelector("strong")?.textContent;
@@ -197,6 +238,7 @@ async (session) => {
       await until(() => palette() === "ember", "Test theme not selected");
       reset();
       await until(() => confirm() && document.activeElement === byName(".confirm-dialog button", "Cancel"), "Reset did not focus Cancel");
+      checkDialog("p");
       document.activeElement.click();
       await until(() => !confirm(), "Could not cancel reset");
       check((await api("init")).theme === "ember", "Cancel reset the theme");
@@ -222,6 +264,7 @@ async (session) => {
     benchmark().click();
     await until(() => find(".benchmark-result") || find(".device-benchmark [role=alert]"), "Device benchmark timed out", 35000);
     check(find(".benchmark-result")?.textContent.includes("CPU"), find(".device-benchmark")?.textContent);
+    checkDialog(".benchmark-result");
     const times = Array.from(find(".benchmark-result").querySelectorAll("dt"));
     const metric = name => times.find(el => el.textContent === name)?.nextElementSibling?.textContent;
     check(/^\d+(\.\d+)? ms$/.test(metric("ADB round trip")), "Missing ADB timing");
@@ -269,6 +312,11 @@ async (session) => {
     await navigate("History");
     const count = (n) => find(".history-count")?.textContent === n + " matches";
     await until(() => count(156), "Match count not restored");
+    find(".history-match-result button").click();
+    await until(() => find(".pyla-match-facts"), "Missing match details");
+    checkDialog(".pyla-match-facts");
+    find('.pyla-match-dialog [aria-label="Close dialog"]').click();
+    await until(() => !find(".pyla-match-dialog"), "Match details stuck");
     find('.history-pagination [aria-label="Next"]').click();
     await until(() => find(".history-pagination span")?.textContent.includes("Page 2"), "History paging");
     const field = find(".history-search input");
@@ -279,6 +327,7 @@ async (session) => {
     await until(() => count(156), "History filter not cleared");
     byName(".history-heading button", "Trophy history").click();
     await until(() => find(".chart-series")?.getAttribute("d"), "Trophy chart missing");
+    checkDialog(".trophy-toolbar");
     const chart = find(".trophy-chart");
     const inspect = (key) => chart.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
     inspect("Home");
@@ -301,8 +350,9 @@ async (session) => {
     check(lines().at(-1).textContent === "Event 206", "Latest event missing");
     find('.console-session [aria-label="Session summary"]').click();
     await until(() => find(".session-report dd")?.textContent === "206", "Summary missed the older page");
-    const summary = find(".session-summary");
-    check(summary.scrollWidth <= summary.clientWidth + 1, "Session summary overflows");
+    checkDialog(".session-report");
+    const metrics = find(".session-report .debug-timings");
+    check(metrics.firstElementChild.offsetTop === metrics.lastElementChild.offsetTop, "Summary metrics not aligned");
     find('.session-summary [aria-label="Close dialog"]').click();
     await until(() => !find(".session-summary"), "Session summary stuck");
     byName(".console-bar button", "Older").click();
@@ -362,6 +412,7 @@ async (session) => {
       await checkHistory(navigate);
     }
     await navigate("Brawlers");
+    if (!session) await checkEmptyQueue(navigate);
     for (const name of ["Rey", "Ruby", "Thunder Frogs"]) {
       const selector = '.brawler-catalog button[aria-label="Select ' + name + '"]';
       await until(() => find(selector), "Missing brawler " + name);
@@ -381,8 +432,16 @@ async (session) => {
     await until(() => byName(".style-row h2", "Sample"), "Imported playstyle missing");
     const bull = '[aria-label="Playstyle for Bull"]';
     await until(() => find(bull), "Saved roster missing");
+    const grid = find(".style-entries");
+    const columns = [...grid.children].filter(card => card.offsetTop === grid.firstElementChild.offsetTop).length;
+    check(grid.childElementCount % columns === 0, "Roster page ends mid-row");
+    for (const value of grid.querySelectorAll('[data-slot="select-value"]')) {
+      check(value.scrollWidth <= value.clientWidth + 1, "Playstyle clipped " + value.textContent);
+    }
     find('[aria-label="Next brawlers"]').click();
-    await until(() => find('[aria-label="Next brawlers"]').disabled, "Roster paging");
+    await until(() => !find(bull), "Roster paging");
+    find('[aria-label="Previous brawlers"]').click();
+    await until(() => find(bull), "Cannot return to the first brawler page");
     const search = find(".style-assignments input");
     fill(search, "rt");
     await until(() => find('[aria-label="Playstyle for R-T"]') && !find(bull), "Roster filter");
@@ -399,7 +458,7 @@ async (session) => {
     await until(() => find(".push-roster"), "Cached roster missing");
     const order = Array.from(document.querySelectorAll(".push-brawler"), (row) => row.textContent);
     check(order.join(",") === "Bull,Jessie", "Wrong trophy filter or order");
-    if (!init.displayName) byName(".push-preview button", "Replace current queue").click();
+    if (!session) byName(".push-preview button", "Replace current queue").click();
     await until(() => find(".push-status"), "Queue not restored");
     await navigate("Brawlers");
     const save = byName("button", "Save");

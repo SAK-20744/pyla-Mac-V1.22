@@ -188,7 +188,7 @@ function TrophyChart({ points, allBrawlers }) {
       onBlur={dismiss}
     >
       <div className="trophy-chart-scroll" ref={scroll}>
-        <svg ref={svg} width={width} height={height} viewBox={`0 0 ${width} ${height}`}
+        <svg ref={svg} width="100%" height={height} viewBox={`0 0 ${width} ${height}`}
           aria-hidden="true" onPointerMove={inspect} onPointerDown={inspect}
           onPointerLeave={() => { if (pointer.current) dismiss(); }} onPointerCancel={dismiss}>
           <defs>

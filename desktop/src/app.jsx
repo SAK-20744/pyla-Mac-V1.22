@@ -591,14 +591,14 @@ function App() {
   const profileIssue = parsed.error
     ? t("Fix the profile in Brawlers.")
     : parsed.issue;
-  let setupIssue = profileIssue;
+  let deviceIssue;
   if (!deviceReady) {
-    if (checkingDevice) setupIssue = t("Checking connected devices…");
-    else if (devices === null) setupIssue = t("Couldn’t check Android devices.");
-    else if (!serial) setupIssue = Object.keys(devices).length
+    if (checkingDevice) deviceIssue = t("Checking connected devices…");
+    else if (devices === null) deviceIssue = t("Couldn’t check Android devices.");
+    else if (!serial) deviceIssue = Object.keys(devices).length
       ? t("Select an Android device to start.") : t("No Android device connected.");
-    else if (!deviceState) setupIssue = t("Reconnect the selected device or choose another.");
-    else setupIssue = deviceStates.has(deviceState)
+    else if (!deviceState) deviceIssue = t("Reconnect the selected device or choose another.");
+    else deviceIssue = deviceStates.has(deviceState)
       ? t(deviceStates.get(deviceState)[1])
       : t("ADB reports {state}. Start Android normally or choose another device.", { state: deviceState });
   }
@@ -620,7 +620,11 @@ function App() {
   const sessionResult = !status.active && !starting && resultPhases.has(status.phase)
     ? sessionMessage : null;
   const dashboardNotice = status.active ? sessionMessage
-    : setupIssue || (!starting && !sessionResult ? sessionMessage : null);
+    : deviceIssue || (!profileIssue && !starting && !sessionResult ? sessionMessage : null);
+  const startDescription = [
+    dashboardNotice && "session-state-detail",
+    profileIssue && "profile-issue",
+  ].filter(Boolean).join(" ");
   const barMessage = (pendingSelection || page !== "debug" && interruptionPhases.has(status.phase))
     && sessionMessage !== phaseLabel ? sessionMessage : null;
   const sessionActions = status.active && (
@@ -817,7 +821,7 @@ function App() {
           </header>
           {page !== "session" && status.active && (
             <section className="session-bar" aria-label={t("Active session")}>
-              <div className="session-summary">
+              <div className="session-bar-info">
                 <button
                   className="session-link"
                   aria-label={t("Open session dashboard")}
@@ -947,11 +951,9 @@ function App() {
                         disabled={
                           busy ||
                           deviceScan === "connect" ||
-                          Boolean(setupIssue)
+                          Boolean(deviceIssue || profileIssue)
                         }
-                        aria-describedby={
-                          dashboardNotice ? "session-state-detail" : undefined
-                        }
+                        aria-describedby={startDescription || undefined}
                         aria-busy={starting}
                         onClick={start}
                       >
@@ -967,29 +969,30 @@ function App() {
                 <div className="dashboard-feedback">
                   {sessionResult && <p className="session-result" role="status">{sessionResult}</p>}
                   {(phaseLabel || dashboardNotice) && (
-                    <div id="session-state-detail" role="status">
-                      {phaseLabel && !pendingSelection && phaseLabel !== dashboardNotice && (
-                        <strong>{phaseLabel}</strong>
+                    <div className="dashboard-notice">
+                      <div id="session-state-detail" role="status">
+                        {phaseLabel && !pendingSelection && phaseLabel !== dashboardNotice && (
+                          <strong>{phaseLabel}</strong>
+                        )}
+                        {dashboardNotice && <p>{dashboardNotice}</p>}
+                      </div>
+                      {!status.active && deviceIssue && !checkingDevice && (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={busy || Boolean(deviceScan)}
+                          onClick={() => scanDevices()}
+                        >
+                          <RotateCcw />
+                          {t("Refresh devices")}
+                        </Button>
                       )}
-                      {dashboardNotice && <p>{dashboardNotice}</p>}
+                      {confirmBrawler}
                     </div>
                   )}
-                  {!status.active && !deviceReady && !checkingDevice && (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      disabled={busy || Boolean(deviceScan)}
-                      onClick={() => scanDevices()}
-                    >
-                      <RotateCcw />
-                      {t("Refresh devices")}
-                    </Button>
-                  )}
                   {!status.active && profileIssue && (
-                    <div className="session-recovery">
-                      {setupIssue !== profileIssue && (
-                        <p className="hint">{profileIssue}</p>
-                      )}
+                    <div className="dashboard-notice">
+                      <p id="profile-issue" role="status">{profileIssue}</p>
                       <Button
                         size="sm"
                         variant="outline"
@@ -1003,7 +1006,6 @@ function App() {
                       </Button>
                     </div>
                   )}
-                  {confirmBrawler}
                 </div>
               </div>
             </section>

@@ -57,6 +57,8 @@ export function QueueDock({
   const animation = useRef(null);
   const nextFocus = useRef(null);
   const load = useRef(null);
+  const returnFocus = useRef(null);
+  const cancel = useRef(null);
   const [drop, setDrop] = useState(null);
   const [confirm, setConfirm] = useState(false);
   const [sortOpen, setSortOpen] = useState(false);
@@ -264,7 +266,10 @@ export function QueueDock({
             <Button
               size="sm"
               variant="ghost-muted"
-              onClick={() => setConfirm(true)}
+              onClick={(event) => {
+                returnFocus.current = event.currentTarget;
+                setConfirm(true);
+              }}
               disabled={locked || !rows.length}
             >
               {t("Clear queue")}
@@ -411,19 +416,22 @@ export function QueueDock({
         <Dialog
           title={t("Clear queue?")}
           className="confirm-dialog"
+          initialFocus={cancel}
+          finalFocus={returnFocus}
           onClose={() => setConfirm(false)}
         >
           <p>
             {t("This removes all {count} entries from the current profile.", { count: rows.length })}
           </p>
           <div className="tools">
-            <Button variant="outline" onClick={() => setConfirm(false)}>
+            <Button ref={cancel} variant="outline" onClick={() => setConfirm(false)}>
               {t("Cancel")}
             </Button>
             <Button
               variant="destructive"
               disabled={locked}
               onClick={() => {
+                returnFocus.current = load.current;
                 onClear();
                 setConfirm(false);
               }}

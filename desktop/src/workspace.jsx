@@ -493,10 +493,33 @@ const styles = [
   ],
 ];
 
+function useRosterPageSize(grid, hasRows) {
+  const [size, setSize] = React.useState(12);
+  React.useLayoutEffect(() => {
+    if (!hasRows) return;
+    const list = grid.current;
+    const page = list.closest(".playstyles-page");
+    const measure = () => {
+      const style = getComputedStyle(list);
+      const columns = style.gridTemplateColumns.split(" ").length;
+      const rowHeight = list.firstElementChild.offsetHeight + parseFloat(style.rowGap);
+      const available = page.getBoundingClientRect().bottom - list.getBoundingClientRect().top - page.scrollTop;
+      const rows = Math.max(4, Math.floor(available / rowHeight) - 1);
+      setSize(columns * rows);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(page);
+    return () => observer.disconnect();
+  }, [grid, hasRows]);
+  return size;
+}
+
 function RosterStyles({ stats, rules, library, disabled, openRoster, onChange }) {
   const [query, setQuery] = React.useState("");
   const [overridesOnly, setOverridesOnly] = React.useState(false);
-  const [page, setPage] = React.useState(0);
+  const [anchor, setAnchor] = React.useState(0);
+  const grid = React.useRef(null);
   const rows = React.useMemo(() => [...stats.values()].sort((a, b) => compare(brawlerName(a.name), brawlerName(b.name))), [stats]);
   const overrides = rows.filter(row => assignedStyle(rules.overrides, row.name));
   const roster = overridesOnly ? overrides : rows;
@@ -504,10 +527,10 @@ function RosterStyles({ stats, rules, library, disabled, openRoster, onChange })
   const filtered = search
     ? roster.filter(row => matchesBrawler(row.name, search))
     : roster;
-  const pageSize = 12;
-  const last = Math.max(0, Math.ceil(filtered.length / pageSize) - 1);
-  const current = Math.min(page, last);
-  const start = current * pageSize;
+  const pageSize = useRosterPageSize(grid, filtered.length > 0);
+  const first = Math.min(anchor, Math.max(0, filtered.length - 1));
+  const start = first - first % pageSize;
+  const end = Math.min(start + pageSize, filtered.length);
   const options = [["", t("Default ({playstyle})", { playstyle: styleName(rules.base) })], ...styleOptions(library)];
   return (
     <section className="style-assignments" aria-labelledby="roster-styles-heading">
@@ -517,12 +540,12 @@ function RosterStyles({ stats, rules, library, disabled, openRoster, onChange })
           {(overrides.length > 0 || overridesOnly) && (
             <Button size="sm" variant={overridesOnly ? "secondary" : "ghost-muted"}
               aria-pressed={overridesOnly}
-              onClick={() => { setOverridesOnly(!overridesOnly); setPage(0); }}>
+              onClick={() => { setOverridesOnly(!overridesOnly); setAnchor(0); }}>
               {t("Overrides ({count})", { count: overrides.length })}
             </Button>
           )}
           <SearchField label={t("Search owned brawlers")} placeholder={t("Search brawlers")}
-            value={query} onChange={value => { setQuery(value); setPage(0); }} />
+            value={query} onChange={value => { setQuery(value); setAnchor(0); }} />
           <Button size="sm" variant="outline" onClick={openRoster}>{t("Refresh roster")}</Button>
         </div>}
       </header>
@@ -534,12 +557,12 @@ function RosterStyles({ stats, rules, library, disabled, openRoster, onChange })
         <Button size="sm" variant="ghost-muted" onClick={() => {
           setOverridesOnly(false);
           setQuery("");
-          setPage(0);
+          setAnchor(0);
         }}>{t("Show all")}</Button>
       </div> : (
         <>
-          <ul className="style-entries">
-            {filtered.slice(start, start + pageSize).map(({ name }) => {
+          <ul className="style-entries" ref={grid}>
+            {filtered.slice(start, end).map(({ name }) => {
               const key = rosterKey(name);
               const icon = brawlersByKey.get(key)?.icon;
               return (
@@ -553,10 +576,10 @@ function RosterStyles({ stats, rules, library, disabled, openRoster, onChange })
               );
             })}
           </ul>
-          {last > 0 && <nav className="tools roster-style-pages" aria-label={t("Brawler pages")}>
-            <span aria-live="polite">{t("{first}–{last} of {total}", { first: start + 1, last: Math.min(start + pageSize, filtered.length), total: filtered.length })}</span>
-            <IconButton icon={ChevronLeft} label={t("Previous brawlers")} disabled={!current} onClick={() => setPage(current - 1)} />
-            <IconButton icon={ChevronRight} label={t("Next brawlers")} disabled={current === last} onClick={() => setPage(current + 1)} />
+          {filtered.length > pageSize && <nav className="tools roster-style-pages" aria-label={t("Brawler pages")}>
+            <span aria-live="polite">{t("{first}–{last} of {total}", { first: start + 1, last: end, total: filtered.length })}</span>
+            <IconButton icon={ChevronLeft} label={t("Previous brawlers")} disabled={!start} onClick={() => setAnchor(start - pageSize)} />
+            <IconButton icon={ChevronRight} label={t("Next brawlers")} disabled={end === filtered.length} onClick={() => setAnchor(end)} />
           </nav>}
         </>
       )}

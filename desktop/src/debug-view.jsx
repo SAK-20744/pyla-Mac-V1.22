@@ -139,7 +139,7 @@ export function Debug({ serial, profile, openDashboard, preview, frozen, setFroz
             </div>
           </div>
         )}
-        {(live || frozen) && (
+        {(live || frozen) && (timings || delivery || (live && rates)) && (
           <footer className="debug-metrics">
             {live && rates && (
               <div className="debug-rates">

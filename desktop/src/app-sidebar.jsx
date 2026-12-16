@@ -72,12 +72,14 @@ export function AppSidebar({ page, navigate, toggle, showDancer, background, onE
       <div className="sidebar-settings">
         {link("settings", msg("Settings"), Settings)}
         {release && (
-          <button type="button" className="release-notice"
-            title={t("Open Alyp {version} on GitHub", { version: release })}
-            aria-label={t("Update available: open Alyp {version} on GitHub", { version: release })}
-            onClick={() => window.alyp.request("openRelease").catch(onError)}>
-            {t("Update")} <ArrowUpRight size={13} aria-hidden="true" />
-          </button>
+          <div className="sidebar-update">
+            <button type="button" className="release-notice"
+              title={t("Open Alyp {version} on GitHub", { version: release })}
+              aria-label={t("Update available: open Alyp {version} on GitHub", { version: release })}
+              onClick={() => window.alyp.request("openRelease").catch(onError)}>
+              <span>{t("Update")}</span> <ArrowUpRight size={14} aria-hidden="true" />
+            </button>
+          </div>
         )}
       </div>
     </aside>
