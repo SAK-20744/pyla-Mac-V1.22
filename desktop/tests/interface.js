@@ -287,10 +287,15 @@ async (session) => {
     };
     await checkCalibration(navigate, api, session ? "wide" : init.displayName ? "compact" : "normal");
     await appearance();
-    const dancer = find(".personalization-card [role=checkbox]");
-    check(dancer, "Dancer option missing");
-    if (init.sidebarDancer) dancer.click();
-    await until(() => dancer.getAttribute("aria-checked") === "false" && !find(".sidebar-art img"), "Dancer not disabled");
+    // The export dialog can close before its task releases the busy state.
+    // Query the current control on every poll in case Appearance remounts.
+    const dancer = () => find(".personalization-card [role=checkbox]");
+    const ready = () => dancer() && !dancer().matches(':disabled, [data-disabled], [aria-disabled="true"]');
+    await until(ready, "Dancer option missing or disabled after export");
+    check(dancer().getAttribute("aria-checked") === String(init.sidebarDancer), "Dancer preference mismatch");
+    if (init.sidebarDancer) dancer().click();
+    await until(() => ready() && dancer().getAttribute("aria-checked") === "false" && !find(".sidebar-art img"), "Dancer not disabled");
+    check((await api("init")).sidebarDancer === false, "Dancer preference was not saved");
     const options = [...document.querySelectorAll(".theme-choice")].map((item) => item.dataset.theme);
     check(options.length === 9, "Unexpected theme count");
     for (const theme of options.filter((item) => item !== "ocean").concat("ocean")) {
