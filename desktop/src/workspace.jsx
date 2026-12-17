@@ -383,7 +383,6 @@ export function SettingsPanel({
               ["smooth_movement", t("Smooth movement"), true],
               ["resume_queue", t("Resume unfinished queue on this device")],
               ["play_again_on_win", t("Play again after a win")],
-              ["trophy_streak", "Keep trophy win streaks going until a loss"],
               ["press_showdown_exit", t("Exit Showdown after elimination"), true],
               ["recover_game", t("Open the game if it isn’t running")],
               ["notify_goals", t("Desktop notifications for completed goals")],

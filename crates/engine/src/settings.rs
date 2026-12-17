@@ -237,6 +237,8 @@ pub struct Settings {
     pub frozen_screen_restart: u32,
     pub no_detections_restart: u32,
     pub play_again_on_win: bool,
+    // Accept the retired switch when loading older profiles.
+    #[serde(skip_serializing)]
     pub trophy_streak: bool,
     pub press_showdown_exit: bool,
     pub low_memory_cpu: bool,
