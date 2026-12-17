@@ -76,7 +76,10 @@ export function AppSidebar({ page, navigate, toggle, background, onError }) {
               <li>Smoother steering, target tracking, and Showdown support.</li>
               <li>Escape from lingering damage and partially hidden zones.</li>
               <li>Thunder Frogs throws now match the target distance.</li>
-              <li>Gadget aiming and Brawl Ball improvements.</li>
+              <li>Brawl Ball passes lead moving teammates and check for interceptions.</li>
+              <li>Look for scoring lanes when the goal is off-center.</li>
+              <li>Avoid marked damage with smooth steering on or off.</li>
+              <li>Choose how to aim each brawler’s gadget.</li>
               <li>Localizations and fixes for clipped controls and Debug preview.</li>
             </ul>
           </section>

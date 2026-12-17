@@ -15,6 +15,7 @@ mod portal;
 mod reserve;
 mod route;
 mod script;
+mod spline;
 mod steering;
 mod support;
 mod targets;
@@ -604,7 +605,7 @@ impl Strategy {
         let mut finish = None;
         let tracking_ball = holding && mode == crate::settings::BRAWL_BALL;
         if tracking_ball {
-            self.senses.update(tick, &scene);
+            self.senses.update(tick, &scene, true);
         }
         if glow {
             self.possession = Some(stamp);
@@ -622,7 +623,11 @@ impl Strategy {
                 ball::Play::Regular => (),
             }
             if finish.is_none()
-                && let Some(aim) = scene.pass()
+                && let Some(aim) = if tracking_ball {
+                    ball::pass(&scene, &self.senses)
+                } else {
+                    scene.pass()
+                }
             {
                 self.tracker = Tracker::default();
                 return Ok(Decision {
@@ -657,7 +662,7 @@ impl Strategy {
                 || self.senses.bushes.active()
                 || objects.iter().any(|o| o.label == "enemy"));
         if (enhanced || remember) && !holding {
-            self.senses.update(tick, &scene);
+            self.senses.update(tick, &scene, false);
         } else if !tracking_ball {
             self.senses = Default::default();
         }
@@ -1022,7 +1027,13 @@ impl Strategy {
             path = Arc::default();
             dest = Destination(pos, "Waiting for portal");
         }
-        decision.direction = if tick.settings.smooth_movement && gas.is_none() {
+        let field = pickup_grid.as_deref().unwrap_or(&grid);
+        let curve = (tick.settings.spline_paths && !retreat && !near_gas && gas.is_none())
+            .then(|| spline::route(field, &scene, &path))
+            .flatten();
+        decision.direction = if let Some(points) = &curve {
+            spline::direction(field, &scene, points)
+        } else if tick.settings.smooth_movement && gas.is_none() {
             let field = pickup_grid.as_ref().unwrap_or(&grid);
             steering::direction(field, &scene, &path, (!retreat).then_some(dest.0))
         } else {
@@ -1046,6 +1057,7 @@ impl Strategy {
             self.movement.heading = Some(heading);
             self.movement.risk_aware_heading = pickup_grid.is_some();
         }
+        let planned = curve.as_ref().map(|_| path.clone());
         if !holding
             && gas.is_none()
             && !near_gas
@@ -1067,15 +1079,14 @@ impl Strategy {
             dest.1 = "Avoiding Showdown gas";
             decision.direction = step(&path).and_then(unit);
         }
-        if tick.settings.smooth_movement
-            && !near_gas
+        if !near_gas
             && gas.is_none()
             && grid.safe_ground(origin)
             && path
                 .iter()
                 .skip(1)
                 .take(4)
-                .any(|&p| grid.cost(p) > 1. && damage::marked(&scene, grid.center(p)))
+                .any(|&p| damage::marked(&scene, grid.center(p)))
         {
             if let Some(route) =
                 damage::detour(&scene, pickup_grid.as_ref().unwrap_or(&grid), &path)
@@ -1091,7 +1102,9 @@ impl Strategy {
             }
         }
         decision.reason = dest.1.into();
-        decision.path = path.iter().map(|&p| grid.center(p)).collect();
+        decision.path = curve
+            .filter(|_| planned.as_ref().is_some_and(|p| Arc::ptr_eq(p, &path)))
+            .unwrap_or_else(|| path.iter().map(|&p| grid.center(p)).collect());
         Ok(decision)
     }
 }

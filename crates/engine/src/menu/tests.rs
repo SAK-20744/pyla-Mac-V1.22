@@ -205,7 +205,7 @@ fn a_missing_result_or_a_showdown_placement_can_cross_a_prestige_boundary() -> R
 #[test]
 fn a_win_below_target_can_continue_but_a_frozen_counter_cannot_restart_play() -> Result<()> {
     let (mut m, frame, mut input) = from_profile(
-        "play_again_on_win=true\n[[queue]]\nbrawler='Bull'\ntrophies=1300\n[[queue]]\nbrawler='Colt'\ntrophies=1300",
+        "play_again_on_win=false\n[[queue]]\nbrawler='Bull'\ntrophies=1300\n[[queue]]\nbrawler='Colt'\ntrophies=1300",
     )?;
     for (start, before, after) in [(0., 1280, 1290), (50., 1290, 1300)] {
         m.matches.record_trophies(before)?;
@@ -638,7 +638,7 @@ fn play_again_only_follows_wins_on_the_same_active_entry() -> Result<()> {
     for (outcome, target, streak, expected) in [
         ("victory", "wins=2", false, again.point),
         ("victory", "trophies=1000", true, again.point),
-        ("victory", "trophies=1000", false, dismiss.point),
+        ("victory", "trophies=1000", false, again.point),
         ("defeat", "trophies=1000", true, dismiss.point),
         ("defeat", "wins=2", false, dismiss.point),
         (

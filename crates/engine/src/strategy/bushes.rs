@@ -2,7 +2,13 @@
 use super::{Point, Scene, Terrain, norm, perception::Track};
 
 #[derive(Default)]
-pub(super) struct Memory(Vec<(Point, f64)>);
+pub(super) struct Memory(Vec<Sighting>);
+
+struct Sighting {
+    point: Point,
+    expires: f64,
+    cover_seen: f64,
+}
 
 fn covered(mask: &Terrain, ratio: f64, [x, y]: Point) -> bool {
     let x = x / ratio;
@@ -25,16 +31,21 @@ impl Memory {
         dt: f64,
         now: f64,
     ) {
-        let seen = |[x, y]: Point| {
-            visible
-                .iter()
-                .any(|t| norm([t.pos[0] - x, t.pos[1] - y]) < 0.085)
+        let reappeared = |[x, y]: Point| {
+            visible.iter().any(|t| {
+                !previous.iter().any(|old| old.id == t.id)
+                    && norm([t.pos[0] - x, t.pos[1] - y]) < 0.085
+            })
         };
         let in_cover = |p| covered(scene.mask, scene.ratio, p);
-        self.0.retain_mut(|(p, until)| {
+        self.0.retain_mut(|s| {
+            let p = &mut s.point;
             p[0] += pan[0];
             p[1] += pan[1];
-            now < *until && in_cover(*p) && !seen(*p)
+            if in_cover(*p) {
+                s.cover_seen = now;
+            }
+            now < s.expires && now - s.cover_seen <= 0.22 && !reappeared(*p)
         });
         for t in previous {
             if t.hits < 2 || visible.iter().any(|v| v.id == t.id) {
@@ -60,16 +71,21 @@ impl Memory {
             } else {
                 continue;
             };
-            if !seen(p) && self.0.len() < 12 {
-                self.0.push((p, now + 1.5));
+            if !reappeared(p) && self.0.len() < 12 {
+                self.0.push(Sighting {
+                    point: p,
+                    expires: now + 1.5,
+                    cover_seen: now,
+                });
             }
         }
     }
 
     pub fn nearby(&self, scene: &Scene, now: f64) -> impl Iterator<Item = Point> {
-        self.0.iter().filter_map(move |&([x, y], until)| {
+        self.0.iter().filter_map(move |s| {
+            let [x, y] = s.point;
             let p = [x / scene.ratio, y];
-            let radius = 0.13 + 0.09 * (until - now).clamp(0., 1.);
+            let radius = 0.13 + 0.09 * (s.expires - now).clamp(0., 1.);
             (scene.distance(p) < radius && scene.mask.clear(scene.player.point, p, false))
                 .then_some(p)
         })

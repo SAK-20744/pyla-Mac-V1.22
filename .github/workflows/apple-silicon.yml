@@ -1,12 +1,12 @@
-name: Publish Apple Silicon ZIP
+name: Test Apple Silicon preview
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [preview/spline-gameplay]
     paths-ignore: ['**.md']
 
 concurrency:
-  group: native-apple-silicon-main
+  group: native-apple-silicon-preview
   cancel-in-progress: false
 
 permissions:
@@ -14,7 +14,7 @@ permissions:
 
 jobs:
   build:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/preview/spline-gameplay'
     runs-on: [self-hosted, macOS, ARM64]
     env:
       MACOSX_DEPLOYMENT_TARGET: '15.0'
@@ -55,38 +55,3 @@ jobs:
             dist/SHA256SUMS
           if-no-files-found: error
           compression-level: 0
-
-  publish:
-    needs: build
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@v7
-        with:
-          name: mac-archive
-      - run: test -s Alyp-macos-arm64.zip && test -s SHA256SUMS && sha256sum -c SHA256SUMS
-      - name: Publish tested archive
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          # Re-running just publish reuses the tested artifact and any partial draft.
-          tag="mac-${GITHUB_SHA:0:12}-$GITHUB_RUN_ID"
-          export GH_REPO="$GITHUB_REPOSITORY"
-          if info=$(gh release view "$tag" --json isDraft,targetCommitish); then
-            test "$(jq -r .targetCommitish <<< "$info")" = "$GITHUB_SHA"
-            if [[ $(jq -r .isDraft <<< "$info") == false ]]; then
-              mkdir published
-              gh release download "$tag" -D published -p Alyp-macos-arm64.zip -p SHA256SUMS
-              cmp SHA256SUMS published/SHA256SUMS
-              (cd published && sha256sum -c SHA256SUMS)
-              exit 0
-            fi
-          else
-            gh release create "$tag" --draft --target "$GITHUB_SHA" \
-              --title "Apple Silicon build ${GITHUB_SHA:0:12}" \
-              --notes "macOS 15 or newer. Extract Alyp-macos-arm64.zip and move Alyp.app to Applications. Ad-hoc signed, without Apple notarization. Includes per-brawler predictive aim defaults (use Restore default speed for saved zeros), Showdown ammo conservation with badge reading, experimental damage zone escape, corner clearance for direct attacks, experimental Brawl Ball goal shots and forward passing, hover navigation, trophy streak rematches, camera tracking, Support recovery and checks for exposed pickups and teammate approaches, optional dodging and per-brawler Super gestures. Staged casts and drag distances are experimental. Check saved Super wall settings for Dynamike and Amber. MuMu gameplay requires local testing. Includes Alyp 1.1.5 upstream fixes for trophy recognition, movement and desktop layout, plus a sidebar changelog. Select Gadget aiming per queue entry for manual gadget modes."
-          fi
-          gh release upload "$tag" Alyp-macos-arm64.zip SHA256SUMS --clobber
-          gh release edit "$tag" --draft=false --latest

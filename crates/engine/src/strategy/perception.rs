@@ -283,7 +283,7 @@ impl Perception {
         };
     }
 
-    pub fn update(&mut self, tick: &Tick, scene: &Scene) {
+    pub fn update(&mut self, tick: &Tick, scene: &Scene, ball_carrier: bool) {
         let f = tick.frame;
         let stamp = tick.captured_at;
         let mut dt = 0.;
@@ -339,10 +339,11 @@ impl Perception {
         self.bushes
             .update(scene, &self.enemies, &enemies, pan, dt, stamp);
         self.enemies = enemies;
-        if tick.settings.read_badges
-            && ["Byron", "Wendy", "Poco", "Berry"]
-                .iter()
-                .any(|n| tick.entry.brawler.trim().eq_ignore_ascii_case(n))
+        if ball_carrier
+            || tick.settings.read_badges
+                && ["Byron", "Wendy", "Poco", "Berry"]
+                    .iter()
+                    .any(|n| tick.entry.brawler.trim().eq_ignore_ascii_case(n))
         {
             self.allies = associate(
                 &self.allies,

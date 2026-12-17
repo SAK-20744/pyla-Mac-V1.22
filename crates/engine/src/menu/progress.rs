@@ -615,7 +615,6 @@ impl<R: Recognition> Menu<R> {
             && self.outcome.as_deref().is_some_and(is_win)
             && played
             && finished == self.matches.progress.index
-            && (entry.trophies == 0 || self.matches.settings.trophy_streak)
             && !self.waiting_for_selection()
             && self.matches.playing_requested()
         {
