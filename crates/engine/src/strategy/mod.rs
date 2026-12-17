@@ -15,6 +15,7 @@ mod portal;
 mod reserve;
 mod route;
 mod script;
+mod spline;
 mod steering;
 mod support;
 mod targets;
@@ -1022,7 +1023,13 @@ impl Strategy {
             path = Arc::default();
             dest = Destination(pos, "Waiting for portal");
         }
-        decision.direction = if tick.settings.smooth_movement && gas.is_none() {
+        let field = pickup_grid.as_deref().unwrap_or(&grid);
+        let curve = (tick.settings.spline_paths && !retreat && !near_gas && gas.is_none())
+            .then(|| spline::route(field, &scene, &path))
+            .flatten();
+        decision.direction = if let Some(points) = &curve {
+            spline::direction(field, &scene, points)
+        } else if tick.settings.smooth_movement && gas.is_none() {
             let field = pickup_grid.as_ref().unwrap_or(&grid);
             steering::direction(field, &scene, &path, (!retreat).then_some(dest.0))
         } else {
@@ -1046,6 +1053,7 @@ impl Strategy {
             self.movement.heading = Some(heading);
             self.movement.risk_aware_heading = pickup_grid.is_some();
         }
+        let planned = curve.as_ref().map(|_| path.clone());
         if !holding
             && gas.is_none()
             && !near_gas
@@ -1091,7 +1099,9 @@ impl Strategy {
             }
         }
         decision.reason = dest.1.into();
-        decision.path = path.iter().map(|&p| grid.center(p)).collect();
+        decision.path = curve
+            .filter(|_| planned.as_ref().is_some_and(|p| Arc::ptr_eq(p, &path)))
+            .unwrap_or_else(|| path.iter().map(|&p| grid.center(p)).collect());
         Ok(decision)
     }
 }

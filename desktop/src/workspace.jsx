@@ -380,6 +380,7 @@ export function SettingsPanel({
           </p>
           <div className="form-stack">
             {[
+              ["spline_paths", t("Smooth route with splines")],
               ["smooth_movement", t("Smooth movement"), true],
               ["resume_queue", t("Resume unfinished queue on this device")],
               ["play_again_on_win", t("Play again after a win")],
