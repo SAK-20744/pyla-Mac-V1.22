@@ -193,13 +193,13 @@ mod tests {
     fn adjacent_storm_cube_has_one_bounded_pickup_attempt() {
         let map = terrain(|x, _| if x >= 72 { GAS } else { 0 });
         let mut strategy = Strategy::default();
-        let first = plan(&mut strategy, &map, [71, 20], false, true, 1.);
+        let first = plan(&mut strategy, &map, [71, 20], Mode::Showdown, 1.);
         assert_eq!(first.reason, "Collecting storm-edge cube");
         assert!(first.direction.unwrap()[0] > 0.);
-        let timeout = plan(&mut strategy, &map, [71, 20], false, true, 1.51);
+        let timeout = plan(&mut strategy, &map, [71, 20], Mode::Showdown, 1.51);
         assert_eq!(timeout.reason, "Avoiding Showdown gas");
         assert_eq!(
-            plan(&mut strategy, &map, [71, 20], false, true, 1.6).reason,
+            plan(&mut strategy, &map, [71, 20], Mode::Showdown, 1.6).reason,
             timeout.reason
         );
         assert_eq!(decide(&map, [73, 20], false, true).reason, timeout.reason);
