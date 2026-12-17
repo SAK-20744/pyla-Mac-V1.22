@@ -5,6 +5,23 @@ use crate::{
 };
 use anyhow::Result;
 
+fn gold([b, g, r]: [u8; 3]) -> bool {
+    r >= 180 && g.saturating_sub(b) >= 85 && r.saturating_sub(g) > 12
+}
+
+fn overlaps_cup(text: &Frame) -> bool {
+    let edge = text.w.min(text.h.div_ceil(4));
+    let rows = (0..text.h).filter(|&y| {
+        text.row(y)[..3 * edge]
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .copied()
+            .any(gold)
+    });
+    rows.take(text.h.div_ceil(3)).count() * 3 >= text.h
+}
+
 pub(crate) fn from_words(image: &Frame, words: &[Word], region: Region) -> Option<u64> {
     let (word, count) = words::trophy_candidate(words, region)?;
     let text = image.crop(word.bounds);
@@ -15,6 +32,7 @@ pub(crate) fn from_words(image: &Frame, words: &[Word], region: Region) -> Optio
             || right > region[2]
             || bottom > region[3]
             || text.w * 2 > 3 * word.text.len() * text.h
+            || overlaps_cup(&text)
         {
             return None;
         }
@@ -54,16 +72,17 @@ fn cup_left_of(image: &Frame, digit: Rect) -> bool {
     if right - left < digit.h {
         return false;
     }
-    let mut gold = 0;
+    let mut pixels = 0;
     for y in digit.y..digit.y + digit.h {
-        for &[b, g, r] in image.row(y)[3 * left..3 * right].as_chunks::<3>().0 {
-            if r >= 180 && g.saturating_sub(b) >= 85 && r.saturating_sub(g) > 12 {
-                gold += 1;
-            }
-        }
+        pixels += image.row(y)[3 * left..3 * right]
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .filter(|&&pixel| gold(pixel))
+            .count();
     }
     let area = (right - left) * digit.h;
-    gold * 4 > area && gold * 8 < area * 7
+    pixels * 4 > area && pixels * 8 < area * 7
 }
 
 pub(super) fn recognize(engine: &mut Engine, digits: &Frame) -> Result<Option<u64>> {
@@ -235,6 +254,33 @@ mod tests {
         assert_eq!(
             strip.row(strip.h / 2).iter().filter(|&&c| c == 255).count(),
             (9 + 3 * 14) * 3
+        );
+    }
+
+    #[test]
+    fn a_trophy_icon_in_the_text_box_cannot_supply_a_leading_one() {
+        let frame = image(400, 200, |x, y| {
+            if (35..45).contains(&y) {
+                match x {
+                    168..178 => return [16, 158, 255],
+                    182..188 | 190..196 | 198..204 => return [255; 3],
+                    _ => {}
+                }
+            }
+            [0; 3]
+        });
+        let label = |text: &str, left: f64| Word {
+            text: text.to_owned(),
+            point: [0.48, 0.20],
+            bounds: [left, 0.17, 0.515, 0.23],
+        };
+        assert_eq!(
+            from_words(&frame, &[label("1300", 0.44)], TROPHY_REGION),
+            None
+        );
+        assert_eq!(
+            from_words(&frame, &[label("300", 0.45)], TROPHY_REGION),
+            Some(300)
         );
     }
 
