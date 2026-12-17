@@ -561,6 +561,7 @@ impl Strategy {
             self.movement(None, tick.now);
             self.cube = None;
             self.senses.reset();
+            self.spline_cache = Default::default();
             self.duel = Default::default();
             self.damage = Default::default();
             self.reserve = Default::default();
@@ -1113,7 +1114,7 @@ impl Strategy {
         let field = pickup_grid.as_deref().unwrap_or(&grid);
         let curve = if tick.settings.spline_paths && !retreat && !near_gas && gas.is_none() {
             self.spline_cache
-                .plan(pickup_grid.as_ref().unwrap_or(&grid), &scene, &path, stamp)
+                .plan(field, &scene, &path, stamp, dest, self.senses.camera)
         } else {
             self.spline_cache = Default::default();
             None

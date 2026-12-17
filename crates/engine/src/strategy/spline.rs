@@ -143,42 +143,105 @@ pub(super) fn route(grid: &Grid, scene: &Scene, path: &[Cell]) -> Option<Vec<Poi
 pub(super) struct Cache(Option<CachedRoute>);
 
 struct CachedRoute {
-    at: f64,
-    origin: Point,
-    grid: std::sync::Arc<Grid>,
-    terrain: std::sync::Arc<Vec<u8>>,
-    path: super::Path,
-    points: Option<Vec<Point>>,
+    reason: &'static str,
+    goal: Point,
+    camera: Point,
+    last_seen: f64,
+    cursor: usize,
+    points: Vec<Point>,
 }
 
 impl Cache {
     pub fn plan(
         &mut self,
-        grid: &std::sync::Arc<Grid>,
+        grid: &Grid,
         scene: &Scene,
-        path: &super::Path,
+        path: &[Cell],
         at: f64,
+        destination: super::Destination,
+        camera: Point,
     ) -> Option<Vec<Point>> {
-        use std::sync::Arc;
-        if let Some(old) = &self.0
-            && (0.0..=0.20).contains(&(at - old.at))
-            && old.origin == scene.player.point
-            && Arc::ptr_eq(grid, &old.grid)
-            && Arc::ptr_eq(&scene.mask.data, &old.terrain)
-            && (Arc::ptr_eq(path, &old.path) || path == &old.path)
-        {
-            return old.points.clone();
+        let super::Destination(goal, reason) = destination;
+        if path.len() < 2 {
+            self.0 = None;
+            return None;
         }
-        let points = route(grid, scene, path);
+        if let Some(old) = &mut self.0
+            && old.reason == reason
+            && (0.0..=0.4).contains(&(at - old.last_seen))
+        {
+            let shift = [
+                (camera[0] - old.camera[0]) / scene.ratio,
+                camera[1] - old.camera[1],
+            ];
+            let translate = |p: Point| [p[0] + shift[0], p[1] + shift[1]];
+            if norm(relative(goal, translate(old.goal), scene.ratio)) < 0.055 {
+                if old.points.len() == 1
+                    && at - old.last_seen < 0.12
+                    && scene.distance(translate(old.points[0])) < 0.02
+                {
+                    return Some(vec![scene.player.point]);
+                }
+                let mut cursor = old.cursor;
+                // Only advance along contiguous segments. A nearby later
+                // segment on a hairpin must not jump the obstacle between them.
+                while cursor + 1 < old.points.len() {
+                    let a = scene.offset(translate(old.points[cursor]));
+                    let b = scene.offset(translate(old.points[cursor + 1]));
+                    let d = [b[0] - a[0], b[1] - a[1]];
+                    if norm(b) > 0.012 && a[0] * d[0] + a[1] * d[1] > -(d[0] * d[0] + d[1] * d[1]) {
+                        break;
+                    }
+                    cursor += 1;
+                }
+                if cursor + 1 < old.points.len() {
+                    let a = scene.offset(translate(old.points[cursor]));
+                    let b = scene.offset(translate(old.points[cursor + 1]));
+                    let d = [b[0] - a[0], b[1] - a[1]];
+                    let t = (-(a[0] * d[0] + a[1] * d[1]) / (d[0] * d[0] + d[1] * d[1]).max(1e-9))
+                        .clamp(0., 1.);
+                    let next = translate(old.points[cursor + 1]);
+                    if norm([a[0] + t * d[0], a[1] + t * d[1]]) < 0.045
+                        && steering::clear_path(grid, scene, next)
+                    {
+                        let mut remaining = vec![scene.player.point];
+                        remaining.extend(old.points[cursor + 1..].iter().copied().map(translate));
+                        // Recheck the upcoming movement horizon against live terrain.
+                        let clear = remaining
+                            .windows(2)
+                            .take_while(|w| scene.distance(w[0]) < 0.10)
+                            .all(|w| {
+                                w[1].iter().all(|v| (0.0..1.).contains(v))
+                                    && steering::open(grid, w[0], w[1])
+                                    && scene.mask.clear(w[0], w[1], true)
+                            });
+                        if clear {
+                            old.cursor = cursor;
+                            old.last_seen = at;
+                            return Some(remaining);
+                        }
+                    }
+                }
+            }
+        }
+        let endpoint = grid.center(*path.last()?);
+        let straight = path
+            .windows(3)
+            .all(|w| (0..2).all(|k| w[0][k] + w[2][k] == 2 * w[1][k]));
+        let points = if straight && steering::clear_path(grid, scene, endpoint) {
+            vec![scene.player.point, endpoint]
+        } else {
+            route(grid, scene, path)?
+        };
         self.0 = Some(CachedRoute {
-            at,
-            origin: scene.player.point,
-            grid: grid.clone(),
-            terrain: scene.mask.data.clone(),
-            path: path.clone(),
+            reason,
+            goal,
+            camera,
+            last_seen: at,
+            cursor: 0,
             points: points.clone(),
         });
-        points
+        Some(points)
     }
 }
 
@@ -242,6 +305,81 @@ mod tests {
         let points = route(&grid, &scene, &path).unwrap();
         assert_eq!(points, [player.point]);
         assert!(direction(&grid, &scene, &points).is_none());
+    }
+
+    #[test]
+    fn progress_and_small_goal_jitter_reuse_the_same_waypoints() {
+        use super::super::Destination;
+        use crate::vision::{Detection, Terrain};
+        let grid = Grid {
+            w: 40,
+            h: 40,
+            fastest: 1.,
+            costs: vec![1.; 1600],
+            clearance: vec![],
+        };
+        let path = [
+            [10, 10],
+            [11, 10],
+            [12, 10],
+            [13, 11],
+            [14, 12],
+            [15, 12],
+            [16, 12],
+        ];
+        let mut player = Detection {
+            label: "player",
+            point: grid.center(path[0]),
+            score: 1.,
+            bounds: [0.; 4],
+        };
+        let mask = Terrain {
+            w: 40,
+            h: 40,
+            data: vec![0; 1600].into(),
+        };
+        let goal = grid.center(path[6]);
+        let mut cache = Cache::default();
+        let run = |cache: &mut Cache, player: &Detection, at, goal, path: &[Cell]| {
+            let scene = Scene {
+                player,
+                mask: &mask,
+                objects: &[],
+                ratio: 1.,
+            };
+            cache
+                .plan(
+                    &grid,
+                    &scene,
+                    path,
+                    at,
+                    Destination(goal, "Moving toward an ally"),
+                    [0.; 2],
+                )
+                .unwrap()
+        };
+        let original = run(&mut cache, &player, 1., goal, &path);
+        assert!(original.len() > 3);
+        player.point = original[2];
+        let remaining = run(
+            &mut cache,
+            &player,
+            1.28,
+            [goal[0] + 0.01, goal[1]],
+            &path[1..],
+        );
+        assert_eq!(cache.0.as_ref().unwrap().goal, goal);
+        assert_eq!(remaining.first(), Some(&player.point));
+        assert!(remaining.len() < original.len());
+        let new_goal = grid.center([16, 17]);
+        run(
+            &mut cache,
+            &player,
+            1.32,
+            new_goal,
+            &[[12, 10], [13, 11], [16, 17]],
+        );
+        assert_eq!(cache.0.as_ref().unwrap().goal, new_goal);
     }
 
     #[test]
