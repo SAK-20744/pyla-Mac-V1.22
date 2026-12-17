@@ -79,7 +79,7 @@ pub(super) fn detour(scene: &Scene, grid: &Grid, path: &Path) -> Option<Path> {
     for y in 0..field.h {
         for x in 0..field.w {
             let p = [x, y];
-            if p != origin && field.cost(p) > 1. && marked(scene, field.center(p)) {
+            if p != origin && marked(scene, field.center(p)) {
                 let i = field.index(p);
                 field.costs[i] = 0.;
             }
