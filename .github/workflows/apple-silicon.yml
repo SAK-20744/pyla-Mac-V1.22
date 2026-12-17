@@ -1,4 +1,4 @@
-name: Test Apple Silicon preview
+name: Package gameplay test ZIP
 on:
   workflow_dispatch:
   push:
@@ -6,7 +6,7 @@ on:
     paths-ignore: ['**.md']
 
 concurrency:
-  group: native-apple-silicon-preview
+  group: isolated-apple-silicon-preview
   cancel-in-progress: false
 
 permissions:
@@ -35,7 +35,6 @@ jobs:
       - run: npm ci --prefix desktop
       - run: python3 -m unittest discover -s tools -p "test_analyze_session_log.py" -v
       - run: python3 tools/motion_simulation.py -v
-      - run: cargo xtask test
       - run: cargo xtask package
       - name: Test desktop startup and history migration from the downloadable ZIP
         run: |
@@ -55,3 +54,4 @@ jobs:
             dist/SHA256SUMS
           if-no-files-found: error
           compression-level: 0
+      - run: cargo xtask test
