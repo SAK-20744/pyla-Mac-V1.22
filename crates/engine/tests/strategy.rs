@@ -313,6 +313,19 @@ fn support_closes_on_an_uncontested_box_before_following_an_ally() -> anyhow::Re
 }
 
 #[test]
+fn guarding_player_moves_into_adjacent_cover() -> anyhow::Result<()> {
+    let mut game = Duo::new()?;
+    game.settings.spline_paths = true;
+    for row in Arc::make_mut(&mut game.terrain.data).chunks_mut(256) {
+        row[131..139].fill(2);
+    }
+    let d = game.tick(1., &[("teammate", 0.54)])?;
+    assert_eq!(d.reason, "Moving into nearby cover");
+    assert!(d.direction.is_some_and(|p| p[0] > 0.));
+    Ok(())
+}
+
+#[test]
 fn spline_follow_bridges_a_missed_ally_and_holds_nearby() -> anyhow::Result<()> {
     let mut game = Duo::new()?;
     game.settings.spline_paths = true;

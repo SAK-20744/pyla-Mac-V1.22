@@ -73,6 +73,64 @@ impl Grid {
     }
 }
 
+#[derive(Default)]
+pub(super) struct EdgePickup {
+    started: Option<f64>,
+    spent: bool,
+}
+
+impl EdgePickup {
+    pub fn interrupt(&mut self) {
+        self.spent |= self.started.is_some();
+    }
+
+    pub fn target(
+        &mut self,
+        scene: &super::Scene,
+        grid: &Grid,
+        now: f64,
+        pace: Option<f64>,
+    ) -> Option<super::Point> {
+        let from = scene.player.point;
+        if self.spent
+            || self
+                .started
+                .is_some_and(|t| !(0.0..0.5).contains(&(now - t)))
+        {
+            self.spent = true;
+            return None;
+        }
+        // Start from outside the poison. The short approach is also the
+        // return corridor; after collecting, ordinary gas escape takes over.
+        if self.started.is_none() && grid.gas_distance(grid.cell(from)) == 0 {
+            return None;
+        }
+        let reach = pace.unwrap_or(0.20).clamp(0.12, 0.32) * 0.25;
+        let cube = scene
+            .objects
+            .iter()
+            .filter(|o| o.label == "power_cube")
+            .map(|o| o.point)
+            .filter(|&p| {
+                scene.distance(p) <= reach
+                    && grid.gas_distance(grid.cell(p)) <= MARGIN
+                    && scene.mask.clear(from, p, true)
+                    && (0..=5).all(|i| {
+                        let q =
+                            std::array::from_fn(|k| from[k] + (p[k] - from[k]) * f64::from(i) / 5.);
+                        grid.cost(grid.cell(q)) > 0. && !super::damage::marked(scene, q)
+                    })
+            })
+            .min_by(|&a, &b| scene.distance(a).total_cmp(&scene.distance(b)));
+        if cube.is_some() {
+            self.started.get_or_insert(now);
+        } else {
+            self.interrupt();
+        }
+        cube
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -129,6 +187,22 @@ mod tests {
                 mode,
             })
             .unwrap()
+    }
+
+    #[test]
+    fn adjacent_storm_cube_has_one_bounded_pickup_attempt() {
+        let map = terrain(|x, _| if x >= 72 { GAS } else { 0 });
+        let mut strategy = Strategy::default();
+        let first = plan(&mut strategy, &map, [71, 20], false, true, 1.);
+        assert_eq!(first.reason, "Collecting storm-edge cube");
+        assert!(first.direction.unwrap()[0] > 0.);
+        let timeout = plan(&mut strategy, &map, [71, 20], false, true, 1.51);
+        assert_eq!(timeout.reason, "Avoiding Showdown gas");
+        assert_eq!(
+            plan(&mut strategy, &map, [71, 20], false, true, 1.6).reason,
+            timeout.reason
+        );
+        assert_eq!(decide(&map, [73, 20], false, true).reason, timeout.reason);
     }
 
     #[test]

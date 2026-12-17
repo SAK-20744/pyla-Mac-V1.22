@@ -132,6 +132,7 @@ pub struct Strategy {
     duel: duel::Duel,
     damage: damage::Escape,
     portal_since: Option<f64>,
+    edge_pickup: gas::EdgePickup,
     possession: Option<f64>,
     movement: Movement,
     reduction: Reduction,
@@ -867,6 +868,29 @@ impl Strategy {
                 decision.target_label = None;
             }
         }
+        if tick.mode.showdown()
+            && !holding
+            && near_gas
+            && !retreat
+            && !recovering
+            && targets.foe.is_none()
+            && health.is_none_or(|hp| hp >= 0.65)
+            && !tick.entry.style.starts_with("pyla:")
+        {
+            if let Some(cube) = self
+                .edge_pickup
+                .target(&scene, &grid, stamp, self.senses.pace)
+            {
+                decision.reason = "Collecting storm-edge cube".into();
+                decision.direction = unit(scene.offset(cube));
+                decision.path = vec![pos, cube];
+                return Ok(decision);
+            }
+        } else if !near_gas {
+            self.edge_pickup = Default::default();
+        } else {
+            self.edge_pickup.interrupt();
+        }
         if let Some(path) = near_gas
             .then(|| planner.find(origin, Route::ClearGas))
             .filter(|path| !path.is_empty())
@@ -1007,6 +1031,19 @@ impl Strategy {
         }
         if decision.aim.is_none() {
             decision.target_label = None;
+        }
+        if tick.mode.showdown()
+            && targets.foe.is_none()
+            && !self.senses.bushes.active()
+            && !near_gas
+            && gas.is_none()
+            && matches!(
+                dest.1,
+                "Guarding position" | "Holding position" | "Recovering health"
+            )
+            && let Some(p) = bushes::nearby_cover(&scene, &grid)
+        {
+            dest = Destination(p, "Moving into nearby cover");
         }
         if !recovering
             && finish.is_none()
