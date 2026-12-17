@@ -7,7 +7,7 @@ on:
 
 concurrency:
   group: native-apple-silicon-main
-  cancel-in-progress: false
+  cancel-in-progress: ${{ github.event_name == 'push' }}
 
 permissions:
   contents: read
