@@ -89,36 +89,37 @@ pub(super) fn route(grid: &Grid, scene: &Scene, path: &[Cell]) -> Option<Vec<Poi
     if path.len() < 3 {
         return None;
     }
-    let mut knots = vec![scene.player.point];
-    for group in path.windows(3) {
+    let mut knots = vec![(0, scene.player.point)];
+    for (i, group) in path.windows(3).enumerate() {
         let [a, b, c] = [group[0], group[1], group[2]];
         let delta =
             |p: Cell, q: Cell| [q[0] as isize - p[0] as isize, q[1] as isize - p[1] as isize];
         if delta(a, b) != delta(b, c) {
-            knots.push(grid.center(b));
+            knots.push((i + 1, grid.center(b)));
         }
     }
     if knots.len() == 1 {
         return None;
     }
-    knots.push(grid.center(*path.last()?));
-    let mut points = vec![knots[0]];
+    knots.push((path.len() - 1, grid.center(*path.last()?)));
+    let mut points = vec![knots[0].1];
     for (i, pair) in knots.windows(2).enumerate() {
-        let (a, b) = (pair[0], pair[1]);
+        let [(from, a), (to, b)] = [pair[0], pair[1]];
         let leg = [b[0] - a[0], b[1] - a[1]];
         let start = if i == 0 {
             leg
         } else {
-            tangent(knots[i - 1], a, b, scene.ratio)
+            tangent(knots[i - 1].1, a, b, scene.ratio)
         };
         let end = knots
             .get(i + 2)
-            .map_or(leg, |&c| tangent(a, b, c, scene.ratio));
+            .map_or(leg, |&(_, c)| tangent(a, b, c, scene.ratio));
         let clear = |from, to: Point| {
             to.iter().all(|v| (0.0..1.).contains(v))
                 && steering::open(grid, from, to)
                 && scene.mask.clear(from, to, true)
         };
+        let mark = points.len();
         if !append_leg(
             &mut points,
             b,
@@ -127,7 +128,10 @@ pub(super) fn route(grid: &Grid, scene: &Scene, path: &[Cell]) -> Option<Vec<Poi
             [grid.w as f64, grid.h as f64],
             &clear,
         ) {
-            return None;
+            // Keep the planner's already-selected steps only on this leg.
+            // A rejected near-wall prefix must not erase later open bends.
+            points.truncate(mark);
+            points.extend(path[from + 1..=to].iter().map(|&cell| grid.center(cell)));
         }
     }
     Some(points)
@@ -150,6 +154,61 @@ pub(super) fn direction(grid: &Grid, scene: &Scene, points: &[Point]) -> Option<
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn near_wall_prefix_keeps_the_open_bends_of_an_ally_route() {
+        use crate::vision::{Detection, Terrain};
+        let mut grid = Grid {
+            w: 12,
+            h: 12,
+            fastest: 1.,
+            costs: vec![1.; 144],
+            clearance: vec![super::super::gas::SAFE; 144],
+        };
+        let path = [
+            [2, 2],
+            [3, 2],
+            [4, 2],
+            [4, 3],
+            [4, 4],
+            [5, 5],
+            [6, 6],
+            [7, 6],
+            [8, 6],
+        ];
+        let start = grid.index(path[0]);
+        grid.costs[start] = 2.;
+        let player = Detection {
+            label: "player",
+            point: grid.center(path[0]),
+            score: 1.,
+            bounds: [0.; 4],
+        };
+        let mask = Terrain {
+            w: 12,
+            h: 12,
+            data: vec![0; 144].into(),
+        };
+        let scene = Scene {
+            objects: &[],
+            player: &player,
+            mask: &mask,
+            ratio: 1.,
+        };
+        let points = route(&grid, &scene, &path).unwrap();
+        assert_eq!(
+            &points[..3],
+            &[player.point, grid.center(path[1]), grid.center(path[2])]
+        );
+        let corner = grid.center(path[2]);
+        let next = grid.center(path[4]);
+        assert!(
+            points[3..]
+                .iter()
+                .any(|p| p[1] > corner[1] && p[1] < next[1] && (p[0] - corner[0]).abs() > 1e-5)
+        );
+        assert_eq!(points.last(), Some(&grid.center(path[8])));
+    }
+
     #[test]
     fn blocked_curve_adds_a_safe_waypoint_and_preserves_prior_points() {
         let a = [0.2, 0.5];

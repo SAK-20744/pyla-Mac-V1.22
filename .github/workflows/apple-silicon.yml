@@ -35,6 +35,7 @@ jobs:
       - run: npm ci --prefix desktop
       - run: python3 -m unittest discover -s tools -p "test_analyze_session_log.py" -v
       - run: python3 tools/motion_simulation.py -v
+      - run: cargo test --locked -p alyp-engine --lib strategy::spline::tests
       - run: cargo xtask package
       - name: Test desktop startup and history migration from the downloadable ZIP
         run: |
