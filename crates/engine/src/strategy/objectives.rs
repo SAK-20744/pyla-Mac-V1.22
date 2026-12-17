@@ -1,6 +1,6 @@
 use super::{
-    Cell, Grid, Path, Planner, Point, Route, Scene, Targets, Tick, pickups, relative, route,
-    steering, unit,
+    Cell, Decision, Grid, Path, Planner, Point, Route, Scene, Targets, Tick, pickups, relative,
+    route, steering, unit,
 };
 use std::sync::Arc;
 
@@ -183,6 +183,7 @@ pub(super) enum Intent {
     SupportCarrier,
     Box,
     Hold,
+    Cover,
     AvoidBush,
     Peek,
     Score,
@@ -212,6 +213,7 @@ impl Intent {
             Self::SupportCarrier => "Supporting ally near the ball",
             Self::Box => "Moving toward a box",
             Self::Hold => "Holding position",
+            Self::Cover => "Taking cover",
             Self::AvoidBush => "Avoiding the last enemy position",
             Self::Peek => "Peeking around cover",
             Self::Score => "Carrying the ball into the goal",
@@ -236,29 +238,29 @@ pub(super) fn choose_destination(
     scene: &Scene,
     targets: &Targets,
     tick: &Tick,
-    aim: Option<Point>,
-    holding: bool,
+    decision: &Decision,
+    grid: &Grid,
     objective: Option<&Objective>,
 ) -> Destination {
     let [x, y] = scene.player.point;
     let ratio = scene.ratio;
     let style = tick.entry.style.as_str();
     if let Some([dx, dy]) = targets.threats.first() {
-        return if holding {
+        return if decision.holding_ball {
             let shift = if x >= *dx { 0.24 } else { -0.24 };
             Destination([x + shift / ratio, y], Intent::ProtectBall)
         } else {
             Destination([2. * x - dx, 2. * y - dy], Intent::Retreat)
         };
     }
-    if holding {
+    if decision.holding_ball {
         return Destination([0.5, 0.18], Intent::Carry);
     }
     let approach = || {
         let opponent = targets
             .selected
-            .filter(|o| aim.is_some() && o.label != "box");
-        if let (Some(foe), Some([ax, ay])) = (opponent, aim)
+            .filter(|o| decision.aim.is_some() && o.label != "box");
+        if let (Some(foe), Some([ax, ay])) = (opponent, decision.aim)
             && (tick.team_support() || scene.distance(foe.point) < tick.entry.reach * 0.9)
         {
             let shift = if (tick.now / 1.4) as u64 % 2 == 1 {
@@ -322,15 +324,23 @@ pub(super) fn choose_destination(
         }
         return Destination([x, y], Intent::Hold);
     }
-    collect
-        .or_else(|| {
-            if style == "support" {
-                follow(0.22)
-            } else {
-                None
-            }
-        })
-        .or_else(|| if style == "survive" { None } else { approach() })
+    if let Some(goal) = collect {
+        return goal;
+    }
+    if style == "support"
+        && let Some(ally) = follow(0.22)
+    {
+        if tick.team_support()
+            && targets.foe.is_none()
+            && let Some(p) = targets.crate_pos
+            && scene.distance(p) <= 0.6
+            && steering::clear_path(grid, scene, p)
+        {
+            return Destination(p, Intent::Box);
+        }
+        return ally;
+    }
+    (if style == "survive" { None } else { approach() })
         .or(boxes)
         .or_else(|| follow(0.18))
         .unwrap_or(explore)

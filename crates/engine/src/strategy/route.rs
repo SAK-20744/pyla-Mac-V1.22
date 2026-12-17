@@ -304,6 +304,32 @@ struct Cached {
     path: Path,
 }
 
+impl Cached {
+    fn advance(&mut self, grid: &Grid, start: Cell) -> Option<Path> {
+        if self.origin == start {
+            return Some(self.path.clone());
+        }
+        match &self.route {
+            Route::Move {
+                target,
+                alternatives,
+                opposite,
+            } if alternatives.is_empty()
+                && opposite.is_none()
+                && self.path.last() == Some(target) => {}
+            Route::Nearest(_) => {}
+            _ => return None,
+        }
+        if grid.gas_distance(self.origin) <= super::gas::MARGIN {
+            return None;
+        }
+        let next = self.path.iter().position(|&cell| cell == start)?;
+        self.path = self.path[next..].into();
+        self.origin = start;
+        Some(self.path.clone())
+    }
+}
+
 pub(super) struct Planner {
     pub grid: Arc<Grid>,
     search: Search,
@@ -330,11 +356,11 @@ impl Planner {
             Route::Move { .. } => 1,
             Route::Escape { .. } => 2,
         };
-        if let Some(prev) = &self.cache[slot]
-            && prev.origin == start
+        if let Some(prev) = &mut self.cache[slot]
             && prev.route == route
+            && let Some(path) = prev.advance(&self.grid, start)
         {
-            return prev.path.clone();
+            return path;
         }
         let grid = &self.grid;
         let search = &mut self.search;
@@ -388,6 +414,38 @@ impl Planner {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_route_keeps_its_remaining_steps_until_the_map_or_target_changes() {
+        let mut grid = Grid {
+            w: 12,
+            h: 5,
+            fastest: 1.,
+            costs: vec![1.; 60],
+            clearance: Vec::new(),
+        };
+        let mut planner = Planner::new(Arc::new(grid.clone()));
+        let to = |target| Route::Move {
+            target,
+            alternatives: Vec::new(),
+            opposite: None,
+        };
+        let original = planner.find([0, 2], to([11, 2]));
+        planner.search.score.clear();
+        let remaining = planner.find([2, 2], to([11, 2]));
+        assert_eq!(&*remaining, &original[2..]);
+        assert!(planner.search.score.is_empty());
+        let wall = [6, 2];
+        let blocked = grid.index(wall);
+        grid.costs[blocked] = 0.;
+        planner.update(Arc::new(grid));
+        let detour = planner.find([3, 2], to([11, 2]));
+        assert!(!detour.contains(&wall));
+        assert_eq!(detour.last(), Some(&[11, 2]));
+        let changed = planner.find(detour[1], to([1, 4]));
+        assert_eq!(changed.last(), Some(&[1, 4]));
+    }
+
     #[test]
     fn no_corner_cutting_and_partial_paths() {
         let mut grid = Grid {

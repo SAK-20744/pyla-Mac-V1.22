@@ -83,6 +83,7 @@ const messages = new Set([
   msg("Waiting outside damage zone"),
   msg("Avoiding the last enemy position"),
   msg("Peeking around cover"),
+  msg("Taking cover"),
   msg("Recovering health"),
   msg("Supporting teammate"),
   msg("Dodging incoming shot"),

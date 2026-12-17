@@ -152,6 +152,62 @@ impl Duo {
 }
 
 #[test]
+fn support_breaks_off_for_a_clear_box_but_not_across_danger() -> anyhow::Result<()> {
+    let mut game = Duo::new()?;
+    let mate = ("teammate", 0.2);
+    let supply_box = ("box", 0.8);
+    let approach = game.tick(1., &[mate, supply_box])?;
+    assert_eq!(approach.reason, "Moving toward a box");
+    assert!(approach.direction.is_some_and(|d| d[0] > 0.));
+    let attack = game.tick(1.1, &[mate, ("box", 0.62)])?;
+    assert_eq!(attack.target_label, Some("box"));
+    assert_eq!(attack.ability, Some("attack"));
+    let regroup = game.tick(1.3, &[mate, supply_box, ("enemy", 0.91)])?;
+    assert_eq!(regroup.reason, "Moving toward an ally");
+    assert!(regroup.direction.is_some_and(|d| d[0] < 0.));
+    for tile in [1, 12, 14] {
+        let mut game = Duo::new()?;
+        for row in Arc::make_mut(&mut game.terrain.data).chunks_mut(256) {
+            row[157..174].fill(tile);
+        }
+        let next = game.tick(1., &[mate, supply_box])?;
+        assert_eq!(next.reason, "Moving toward an ally");
+        assert!(next.direction.is_some_and(|d| d[0] < 0.));
+    }
+    Ok(())
+}
+
+#[test]
+fn support_uses_nearby_cover_briefly_and_still_respects_custom_priorities() -> anyhow::Result<()> {
+    let mut game = Duo::new()?;
+    let mate = ("teammate", 0.54);
+    for row in Arc::make_mut(&mut game.terrain.data).chunks_mut(256) {
+        row[131..139].fill(2);
+    }
+    let move_in = game.tick(1., &[mate])?;
+    assert_eq!(move_in.reason, "Taking cover");
+    assert!(move_in.direction.is_some_and(|d| d[0] > 0.));
+    for row in Arc::make_mut(&mut game.terrain.data).chunks_mut(256) {
+        row[125..139].fill(2);
+    }
+    let hidden = game.tick(1.15, &[mate])?;
+    assert_eq!(hidden.reason, "Holding position");
+    assert!(hidden.direction.is_none());
+    assert_eq!(game.tick(2.3, &[mate])?.reason, "Exploring");
+    assert_eq!(
+        game.tick(2.4, &[mate, ("enemy", 0.57)])?.reason,
+        "Backing away"
+    );
+    game.settings.queue[0].style = "custom".into();
+    game.settings.custom_priorities =
+        ["hold", "allies", "objectives", "opponents", "explore"].map(String::from);
+    let hold = game.tick(3., &[mate, ("box", 0.77)])?;
+    assert_eq!(hold.reason, "Holding position");
+    assert!(hold.direction.is_none());
+    Ok(())
+}
+
+#[test]
 fn support_bridges_a_missed_ally_but_stops_following_a_stale_or_blocked_position()
 -> anyhow::Result<()> {
     let mut game = Duo::new()?;

@@ -136,6 +136,20 @@ mod tests {
     }
 
     #[test]
+    fn a_cube_inside_the_storm_never_delays_escape() {
+        let map = terrain(|x, _| if x >= 72 { GAS } else { 0 });
+        for mode in [Mode::Showdown, Mode::TeamShowdown] {
+            let mut strategy = Strategy::default();
+            for (at, x) in [(1., 71), (1.1, 72), (1.4, 73), (1.6, 71)] {
+                let decision = plan(&mut strategy, &map, [x, 20], mode, at);
+                assert_eq!(decision.reason, "Avoiding Showdown gas");
+                assert!(decision.direction.is_some_and(|d| d[0] < 0.));
+                strategy.movement(decision.direction, at);
+            }
+        }
+    }
+
+    #[test]
     fn gas_interrupts_a_stable_heading_on_the_first_frame() {
         let mut strategy = Strategy::default();
         let clear = terrain(|_, _| 0);

@@ -195,6 +195,7 @@ pub struct Strategy {
 struct Movement {
     heading: Option<steering::Heading>,
     risk_aware_heading: bool,
+    guard_since: Option<f64>,
     last: Option<f64>,
     reference: Option<(Point, Arc<Grid>)>,
     since: f64,
@@ -271,6 +272,7 @@ impl Strategy {
 
     pub fn decide_for_mode(&mut self, tick: &Tick, mode: &str) -> Result<Decision> {
         let previous_heading = self.movement.heading.take();
+        let guard_since = self.movement.guard_since.take();
         let previous_cube = self.cube.take();
         if self.script.as_ref().is_some_and(|s| !s.matches(tick)) {
             self.script = None;
@@ -430,14 +432,8 @@ impl Strategy {
         } else {
             None
         };
-        let mut dest = choose_destination(
-            &scene,
-            &targets,
-            tick,
-            decision.aim,
-            holding,
-            objective.as_ref(),
-        );
+        let mut dest =
+            choose_destination(&scene, &targets, tick, &decision, &grid, objective.as_ref());
         if retreat && !visible_threat {
             dest.1 = Intent::AvoidBush;
         }
@@ -479,6 +475,31 @@ impl Strategy {
         }
         if targets.ball_near || decision.aim.is_none() {
             decision.clear_attack();
+        }
+        let guarding = dest.1 == Intent::Explore
+            && tick.team_support()
+            && targets.ally.is_some_and(|p| scene.distance(p) <= 0.18);
+        if (guarding || dest.1 == Intent::Recover)
+            && targets.foe.is_none()
+            && !self.senses.bushes.active()
+            && !near_gas
+            && gas.is_none()
+        {
+            if guarding {
+                self.movement.guard_since = guard_since.filter(|&t| t <= stamp);
+            }
+            if self.movement.guard_since.is_none_or(|t| stamp - t < 1.2)
+                && let Some(p) = bushes::nearby_cover(&scene, &grid)
+            {
+                if guarding {
+                    self.movement.guard_since.get_or_insert(stamp);
+                }
+                if p != pos {
+                    dest = Destination(p, Intent::Cover);
+                } else if guarding {
+                    dest = Destination(pos, Intent::Hold);
+                }
+            }
         }
         if !recovering
             && finish.is_none()
