@@ -6,7 +6,7 @@ on:
     paths-ignore: ['**.md']
 
 concurrency:
-  group: isolated-apple-silicon-preview
+  group: local-apple-silicon-preview
   cancel-in-progress: false
 
 permissions:
