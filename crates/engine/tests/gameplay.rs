@@ -165,6 +165,8 @@ fn support_breaks_off_for_a_clear_box_but_not_across_danger() -> anyhow::Result<
     let regroup = game.tick(1.3, &[mate, supply_box, ("enemy", 0.91)])?;
     assert_eq!(regroup.reason, "Moving toward an ally");
     assert!(regroup.direction.is_some_and(|d| d[0] < 0.));
+    let distant = Duo::new()?.tick(1., &[mate, ("box", 0.9)])?;
+    assert_eq!(distant.reason, "Moving toward an ally");
     for tile in [1, 12, 14] {
         let mut game = Duo::new()?;
         for row in Arc::make_mut(&mut game.terrain.data).chunks_mut(256) {
