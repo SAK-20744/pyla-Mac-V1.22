@@ -21,6 +21,70 @@ fn sample(a: Point, b: Point, start: Point, end: Point, t: f64) -> Point {
     })
 }
 
+// Roll back only this span if any chord crosses blocked terrain.
+fn append_span(
+    points: &mut Vec<Point>,
+    b: Point,
+    start: Point,
+    end: Point,
+    size: Point,
+    clear: &impl Fn(Point, Point) -> bool,
+) -> Result<(), f64> {
+    let mark = points.len();
+    let a = points[mark - 1];
+    let count = (((b[0] - a[0]).abs() * size[0]).max((b[1] - a[1]).abs() * size[1]) * 2.)
+        .ceil()
+        .clamp(4., 96.) as usize;
+    let mut last = a;
+    for j in 1..=count {
+        let t = j as f64 / count as f64;
+        let p = if j == count {
+            b
+        } else {
+            sample(a, b, start, end, t)
+        };
+        if !clear(last, p) {
+            points.truncate(mark);
+            return Err(t);
+        }
+        points.push(p);
+        last = p;
+    }
+    Ok(())
+}
+
+fn append_leg(
+    points: &mut Vec<Point>,
+    b: Point,
+    start: Point,
+    end: Point,
+    size: Point,
+    clear: &impl Fn(Point, Point) -> bool,
+) -> bool {
+    let a = *points.last().unwrap();
+    let Err(at) = append_span(points, b, start, end, size, clear) else {
+        return true;
+    };
+    // The original grid leg is straight. Anchor a repair on it near the
+    // collision, and allow each side its own tangent at the new waypoint.
+    let t = at.clamp(0.2, 0.8);
+    let split: Point = std::array::from_fn(|i| a[i] + t * (b[i] - a[i]));
+    let first = std::array::from_fn(|i| split[i] - a[i]);
+    let second = std::array::from_fn(|i| b[i] - split[i]);
+    for (to, left, right) in [
+        (split, start.map(|v| v * t), first),
+        (b, second, end.map(|v| v * (1. - t))),
+    ] {
+        if append_span(points, to, left, right, size, clear).is_err() {
+            if !clear(*points.last().unwrap(), to) {
+                return false;
+            }
+            points.push(to);
+        }
+    }
+    true
+}
+
 pub(super) fn route(grid: &Grid, scene: &Scene, path: &[Cell]) -> Option<Vec<Point>> {
     if path.len() < 3 {
         return None;
@@ -50,20 +114,20 @@ pub(super) fn route(grid: &Grid, scene: &Scene, path: &[Cell]) -> Option<Vec<Poi
         let end = knots
             .get(i + 2)
             .map_or(leg, |&c| tangent(a, b, c, scene.ratio));
-        let count = ((leg[0].abs() * grid.w as f64).max(leg[1].abs() * grid.h as f64) * 2.)
-            .ceil()
-            .clamp(4., 96.) as usize;
-        for j in 1..=count {
-            let p = sample(a, b, start, end, j as f64 / count as f64);
-            let last = *points.last()?;
-            if !p.iter().all(|v| (0.0..1.).contains(v))
-                || !steering::open(grid, last, p)
-                || !scene.mask.clear(last, p, true)
-            {
-                // Keep the original grid route if any bend is obstructed.
-                return None;
-            }
-            points.push(p);
+        let clear = |from, to: Point| {
+            to.iter().all(|v| (0.0..1.).contains(v))
+                && steering::open(grid, from, to)
+                && scene.mask.clear(from, to, true)
+        };
+        if !append_leg(
+            &mut points,
+            b,
+            start,
+            end,
+            [grid.w as f64, grid.h as f64],
+            &clear,
+        ) {
+            return None;
         }
     }
     Some(points)
@@ -86,6 +150,34 @@ pub(super) fn direction(grid: &Grid, scene: &Scene, points: &[Point]) -> Option<
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn blocked_curve_adds_a_safe_waypoint_and_preserves_prior_points() {
+        let a = [0.2, 0.5];
+        let b = [0.8, 0.5];
+        let mut points = vec![[0.1, 0.6], a];
+        let clear = |_: Point, p: Point| p[1] >= 0.49;
+        assert!(append_leg(
+            &mut points,
+            b,
+            [0.6, -0.5],
+            [0.6, 0.5],
+            [40., 40.],
+            &clear
+        ));
+        assert_eq!(points[..2], [[0.1, 0.6], a]);
+        assert_eq!(points.last(), Some(&b));
+        assert!(points[2..points.len() - 1].iter().any(|p| p[1] == 0.5));
+        assert!(points.windows(2).all(|p| clear(p[0], p[1])));
+        assert!(!append_leg(
+            &mut points,
+            [0.9, 0.5],
+            [0.1, 0.],
+            [0.1, 0.],
+            [40., 40.],
+            &|_, p| p[0] < 0.85
+        ));
+    }
+
     #[test]
     fn cubic_interpolates_anchors_and_bends_between_them() {
         let (a, b, c) = ([0., 0.], [0.5, 0.], [0.5, 0.5]);
