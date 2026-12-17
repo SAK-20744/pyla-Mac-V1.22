@@ -313,6 +313,7 @@ struct Destination(Point, &'static str);
 
 fn choose_destination(
     scene: &Scene,
+    grid: &Grid,
     targets: &Targets,
     tick: &Tick,
     aim: Option<Point>,
@@ -404,9 +405,9 @@ fn choose_destination(
         }
         return Destination([x, y], "Holding position");
     }
-    // In a quiet Showdown lane, close on a detected box before following an ally.
+    // Only split from an ally for a box with a clear, safe approach.
     let uncontested_box = if tick.mode.showdown() && targets.foe.is_none() {
-        boxes
+        boxes.filter(|dest| steering::clear_path(grid, scene, dest.0))
     } else {
         None
     };
@@ -939,6 +940,7 @@ impl Strategy {
         };
         let mut dest = choose_destination(
             &scene,
+            &grid,
             &targets,
             tick,
             decision.aim,
