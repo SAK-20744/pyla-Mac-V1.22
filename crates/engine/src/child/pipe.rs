@@ -158,29 +158,55 @@ mod platform {
         }
     }
 
-    impl Read for Reader {
-        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-            if buf.is_empty() {
-                return Ok(0);
-            }
-            let mut fd = libc::pollfd {
-                fd: self.pipe.as_raw_fd(),
-                events: libc::POLLIN,
-                revents: 0,
-            };
-            loop {
-                match unsafe { libc::poll(&mut fd, 1, 75) } {
-                    -1 => {
-                        let error = io::Error::last_os_error();
-                        if error.kind() != io::ErrorKind::Interrupted {
-                            return Err(error);
-                        }
+    fn wait_for_data(
+        pipe: &PipeReader,
+        mut ended: impl FnMut() -> io::Result<bool>,
+    ) -> io::Result<bool> {
+        let mut fd = libc::pollfd {
+            fd: pipe.as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        let mut exited = false;
+        loop {
+            let timeout = if exited { 0 } else { 75 };
+            match unsafe { libc::poll(&mut fd, 1, timeout) } {
+                -1 => {
+                    let error = io::Error::last_os_error();
+                    if error.kind() != io::ErrorKind::Interrupted {
+                        return Err(error);
                     }
-                    0 if self.ended()? => return Ok(0),
-                    0 => continue,
-                    _ => return self.pipe.read(buf),
                 }
+                0 if exited => return Ok(false),
+                0 => exited = ended()?,
+                _ => return Ok(true),
             }
         }
+    }
+
+    impl Read for Reader {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            if buf.is_empty() || !wait_for_data(&self.pipe, || self.ended())? {
+                return Ok(0);
+            }
+            self.pipe.read(buf)
+        }
+    }
+
+    #[test]
+    fn output_written_between_poll_timeout_and_exit_is_preserved() -> io::Result<()> {
+        use std::io::Write;
+
+        let (mut reader, mut writer) = io::pipe()?;
+        let reply = b"emulator-5554\tdevice\n";
+        assert!(wait_for_data(&reader, || {
+            writer.write_all(reply)?;
+            Ok(true)
+        })?);
+        let mut data = [0; 64];
+        let count = reader.read(&mut data)?;
+        assert_eq!(&data[..count], reply);
+        assert!(!wait_for_data(&reader, || Ok(true))?);
+        Ok(())
     }
 }
