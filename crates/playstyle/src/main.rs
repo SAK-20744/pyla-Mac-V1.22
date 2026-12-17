@@ -1,19 +1,21 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 use anyhow::{Context, Result, bail, ensure};
+use cpu_time::ThreadTime;
 use monty::{MontyRun, RunProgress};
 use monty_types::{
-    CompileOptions, DateTimeSource, MontyObject as Object, NameLookupResult, ObjectRef, OsPolicy,
-    PrintWriter, ResourceLimits, ResourceTracker, SleepMode,
+    CompileOptions, DateTimeSource, ExcType, MontyException, MontyObject as Object,
+    NameLookupResult, ObjectRef, OsPolicy, PrintWriter, ResourceLimits, ResourceTracker, SleepMode,
 };
 use serde_json::{Value, json};
 use std::io::{BufRead, Read, Write};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 #[global_allocator]
 static ALLOC: monty_alloc::LimitedAllocator = monty_alloc::LimitedAllocator;
 
 const LIMIT: usize = 4 * 1024 * 1024;
+const STEP_LIMIT: Duration = Duration::from_millis(50);
 const MAX_STATE: usize = 64 * 1024;
 const NAMES: [&str; 24] = [
     "width",
@@ -128,6 +130,11 @@ struct Program {
     changed: f64,
 }
 
+fn retry_budget(error: &MontyException, elapsed: Duration, cpu: Duration) -> Option<Duration> {
+    (error.exc_type() == ExcType::TimeoutError && elapsed >= STEP_LIMIT && cpu < STEP_LIMIT / 2)
+        .then(|| STEP_LIMIT - cpu)
+}
+
 impl Program {
     fn new(source: &str) -> Result<Self> {
         ensure!(
@@ -156,16 +163,12 @@ impl Program {
         })
     }
 
-    fn execute(
-        &mut self,
+    fn start(
+        &self,
         context: &Value,
-        mut request: impl FnMut(Value) -> Result<Value>,
-    ) -> Result<Value> {
-        let now = context["now"].as_f64().context("Missing time")?;
-        if let Some(terrain) = context.get("terrain") {
-            self.walls = value(&terrain["walls"]);
-            self.bushes = value(&terrain["bushes"]);
-        }
+        now: f64,
+        budget: Duration,
+    ) -> Result<RunProgress, MontyException> {
         let inputs = NAMES
             .iter()
             .map(|&name| match name {
@@ -182,7 +185,7 @@ impl Program {
         let tracker = ResourceTracker::new(
             ResourceLimits::default()
                 .max_memory(LIMIT)
-                .max_feed_duration(Duration::from_millis(50))
+                .max_feed_duration(budget)
                 .max_recursion_depth(64)
                 .max_suspensions(128)
                 .max_total_sleep(Duration::ZERO),
@@ -196,11 +199,31 @@ impl Program {
             },
             ..Default::default()
         };
-        let mut step =
-            self.run
-                .clone()
-                .with_os_policy(policy)
-                .start(inputs, tracker, PrintWriter::Disabled);
+        self.run
+            .clone()
+            .with_os_policy(policy)
+            .start(inputs, tracker, PrintWriter::Disabled)
+    }
+
+    fn execute(
+        &mut self,
+        context: &Value,
+        mut request: impl FnMut(Value) -> Result<Value>,
+    ) -> Result<Value> {
+        let now = context["now"].as_f64().context("Missing time")?;
+        if let Some(terrain) = context.get("terrain") {
+            self.walls = value(&terrain["walls"]);
+            self.bushes = value(&terrain["bushes"]);
+        }
+        let cpu = ThreadTime::try_now();
+        let wall = Instant::now();
+        let mut step = self.start(context, now, STEP_LIMIT);
+        if let Err(error) = &step
+            && let Ok(used) = cpu.and_then(|clock| clock.try_elapsed())
+            && let Some(remaining) = retry_budget(error, wall.elapsed(), used)
+        {
+            step = self.start(context, now, remaining);
+        }
         for _ in 0..=128 {
             step = match step.map_err(|e| anyhow::anyhow!("{e}"))? {
                 RunProgress::Complete(result) => return self.output(result, now),
@@ -451,6 +474,18 @@ movement = (len(incoming_projectiles(0.3)),len(find_projectiles()))"#,
         let out = script.execute(&frame, |_| unreachable!())?;
         assert_eq!(out["movement"], json!([1., 4.]));
         Ok(())
+    }
+
+    #[test]
+    fn a_descheduled_script_can_only_use_its_remaining_cpu_budget() {
+        let ms = Duration::from_millis;
+        let timeout = MontyException::new(ExcType::TimeoutError, None);
+        assert_eq!(retry_budget(&timeout, ms(187), ms(3)), Some(ms(47)));
+        assert_eq!(retry_budget(&timeout, ms(187), ms(50)), None);
+        assert_eq!(retry_budget(&timeout, ms(187), ms(25)), None);
+        assert_eq!(retry_budget(&timeout, ms(1), ms(1)), None);
+        let error = MontyException::new(ExcType::ValueError, None);
+        assert_eq!(retry_budget(&error, ms(187), ms(3)), None);
     }
 
     #[test]
