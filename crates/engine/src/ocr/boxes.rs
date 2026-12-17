@@ -12,7 +12,7 @@ struct Span {
     id: usize,
 }
 
-fn components(pred: &[f32], w: usize) -> Vec<Vec<Point>> {
+pub(super) fn components(pred: &[f32], w: usize) -> Vec<Vec<Point>> {
     let mut previous: Vec<Span> = vec![];
     let mut row: Vec<Span> = vec![];
     let mut active = vec![0u8; w];

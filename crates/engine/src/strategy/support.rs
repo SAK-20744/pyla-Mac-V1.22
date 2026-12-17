@@ -259,7 +259,7 @@ pub(crate) fn support_super(t: &Tick) -> Option<Point> {
     };
     let range = t.entry.super_reach;
     if range <= 0.
-        || (t.ball
+        || (t.mode == super::Mode::Ball
             && scene
                 .objects
                 .iter()
@@ -342,8 +342,7 @@ mod tests {
             settings: &settings,
             now: 1.,
             captured_at: 1.,
-            showdown: true,
-            ball: false,
+            mode: crate::strategy::Mode::TeamShowdown,
         };
         let scene = Scene {
             objects: &objects,
@@ -442,8 +441,7 @@ mod tests {
                 settings: &settings,
                 now: 1.,
                 captured_at: 1.,
-                showdown: true,
-                ball: false,
+                mode: crate::strategy::Mode::TeamShowdown,
             };
             let aim = support_super(&t);
             if id != 0 {

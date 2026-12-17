@@ -14,10 +14,10 @@ const buttonVariants = cva(
     },
     variants: {
       size: {
-        default: "h-9 px-[calc(--spacing(3)-1px)] sm:h-8",
+        default: "min-h-9 max-w-full whitespace-normal px-[calc(--spacing(3)-1px)] py-1 sm:min-h-8",
         icon: "size-9 sm:size-8",
         "icon-sm": "size-8 sm:size-7",
-        sm: "h-8 gap-1.5 px-[calc(--spacing(2.5)-1px)] sm:h-7",
+        sm: "min-h-8 max-w-full gap-1.5 whitespace-normal px-[calc(--spacing(2.5)-1px)] py-0.5 sm:min-h-7",
       },
       variant: {
         default:

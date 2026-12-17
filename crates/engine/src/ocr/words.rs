@@ -1,6 +1,6 @@
 use crate::settings::{BRAWL_BALL, DUO, Point, Region, SOLO, TRIO, TROPHY_REGION};
 use serde::{Deserialize, Serialize};
-use std::sync::LazyLock;
+use std::{borrow::Cow, sync::LazyLock};
 use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
 
 pub const ALL: Region = [0., 0., 1., 1.];
@@ -274,43 +274,103 @@ pub fn friendly(words: &[Word]) -> bool {
     .is_some()
 }
 
-pub fn trophies(words: &[Word], region: Region) -> Option<u64> {
-    let mut numbers = words.iter().filter(|w| w.inside(region)).filter_map(|w| {
-        let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
-        let value = if let Some((a, b)) = w.text.split_once(' ') {
-            if a.len() > 2 || b.len() != 3 || !digits(a) || !digits(b) {
-                return None;
-            }
-            w.key().parse().ok()?
-        } else {
-            if w.text.len() > 5 || !digits(&w.text) {
-                return None;
-            }
-            w.text.parse::<u64>().ok()?
-        };
-        Some((w.point, value))
-    });
-    let mut first = numbers.next()?;
-    let Some(mut other) = numbers.next() else {
-        let badge = region == TROPHY_REGION
-            && (0.52..=0.61).contains(&first.0[0])
-            && (1..=11).contains(&first.1);
-        return (!badge).then_some(first.1);
-    };
-    if numbers.next().is_some() || region != TROPHY_REGION {
+pub fn play_again(words: &[Word]) -> Option<Point> {
+    let buttons = [0., 0.5, 1., 1.];
+    if let Some(w) = find(words, &["play again", "playagain", "rejouer"], buttons) {
+        return Some(w.point);
+    }
+    let play = find(words, &["play"], buttons)?;
+    let [x, y] = play.point;
+    let again = words.iter().find(|w| {
+        w.text == "again"
+            && w.inside(buttons)
+            && (-0.04..=0.15).contains(&(w.point[0] - x))
+            && (-0.03..=0.08).contains(&(w.point[1] - y))
+    })?;
+    Some([(x + again.point[0]) / 2., (y + again.point[1]) / 2.])
+}
+
+pub(super) fn trophy_number(text: &str) -> Option<u64> {
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    if let Some((a, b)) = text.split_once(' ') {
+        if a.len() > 2 || b.len() != 3 || !digits(a) || !digits(b) {
+            return None;
+        }
+        return Some(a.parse::<u64>().ok()? * 1000 + b.parse::<u64>().ok()?);
+    }
+    if text.len() > 5 || !digits(text) {
         return None;
     }
-    if other < first {
-        std::mem::swap(&mut first, &mut other);
+    text.parse().ok()
+}
+
+fn split_thousands(left: &Word, right: &Word) -> bool {
+    let h = left.bounds[3] - left.bounds[1];
+    let other_h = right.bounds[3] - right.bounds[1];
+    let gap = right.bounds[0] - left.bounds[2];
+    let digit = right.width() / 3.;
+    left.text.len() <= 2
+        && !left.text.starts_with('0')
+        && right.text.len() == 3
+        && h.min(other_h) >= 0.7 * h.max(other_h)
+        && (left.point[1] - right.point[1]).abs() <= 0.25 * h.min(other_h)
+        && (-0.25 * digit..=digit).contains(&gap)
+}
+
+pub(super) fn trophy_candidate(words: &[Word], region: Region) -> Option<(Cow<'_, Word>, u64)> {
+    let mut numbers = words
+        .iter()
+        .filter(|w| w.inside(region))
+        .filter_map(|w| Some((w, trophy_number(&w.text)?)));
+    let mut parts = [numbers.next()?; 3];
+    let mut len = 1;
+    for pair in numbers {
+        *parts.get_mut(len)? = pair;
+        len += 1;
     }
-    let ([x, y], count) = first;
-    let ([bx, by], badge) = other;
-    ((0.44..=0.55).contains(&x)
-        && (0.52..=0.61).contains(&bx)
-        && (0.04..=0.14).contains(&(bx - x))
-        && (y - by).abs() <= 0.04
-        && (1..=11).contains(&badge))
-    .then_some(count)
+    let numbers = &mut parts[..len];
+    numbers.sort_unstable_by(|a, b| a.0.point[0].total_cmp(&b.0.point[0]));
+    let (&(first, mut count), mut rest) = numbers.split_first()?;
+    let mut word = Cow::Borrowed(first);
+    if let Some((&(suffix, units), remaining)) = rest.split_first()
+        && split_thousands(first, suffix)
+    {
+        let [l, t, _, b] = first.bounds;
+        let [_, top, r, bottom] = suffix.bounds;
+        word = Cow::Owned(Word {
+            text: format!("{}{}", first.text, suffix.text),
+            bounds: [l, t.min(top), r, b.max(bottom)],
+            point: [(l + r) / 2., (first.point[1] + suffix.point[1]) / 2.],
+        });
+        count = count * 1000 + units;
+        rest = remaining;
+    }
+    if region != TROPHY_REGION {
+        return rest.is_empty().then_some((word, count));
+    }
+    let [x, y] = word.point;
+    if let Some(&(other, power)) = rest.first() {
+        let [bx, by] = other.point;
+        if rest.len() != 1
+            || !(0.44..=0.55).contains(&x)
+            || !(0.52..=0.61).contains(&bx)
+            || !(0.04..=0.14).contains(&(bx - x))
+            || (y - by).abs() > 0.04
+            || !(1..=11).contains(&power)
+        {
+            return None;
+        }
+    } else if (0.52..=0.61).contains(&x) && (1..=11).contains(&count) {
+        return None;
+    }
+    let labeled = words.iter().any(|w| {
+        matches!(
+            w.text.as_str(),
+            "tier" | "rank" | "rang" | "power" | "pouvoir"
+        ) && (x - w.point[0]).abs() < 0.02
+            && (0.0..0.05).contains(&(y - w.point[1]))
+    });
+    (!labeled).then_some((word, count))
 }
 
 pub fn result(words: &[Word], showdown: bool) -> Option<String> {
@@ -415,12 +475,50 @@ mod tests {
     }
     #[test]
     fn distinguishes_level_and_trophies() {
+        let trophies = |words: &[Word], region| trophy_candidate(words, region).map(|(_, n)| n);
         let mut words = vec![word("8", 0.58, 0.2, 0.02)];
         assert_eq!(trophies(&words, TROPHY_REGION), None);
         words.push(word("1,036", 0.48, 0.2, 0.05));
         assert_eq!(trophies(&words, TROPHY_REGION), Some(1036));
         words.push(word("280", 0.42, 0.19, 0.05));
         assert_eq!(trophies(&words, TROPHY_REGION), None);
+        assert_eq!(trophies(&words, [0.55, 0.1, 0.61, 0.3]), Some(8));
+        assert_eq!(trophies(&words, [0.45, 0.1, 0.61, 0.3]), None);
+        let mut rank = vec![word("Rank", 0.45, 0.13, 0.03), word("18", 0.45, 0.16, 0.02)];
+        assert_eq!(trophies(&rank, TROPHY_REGION), None);
+        rank.push(word("11", 0.55, 0.16, 0.02));
+        assert_eq!(trophies(&rank, TROPHY_REGION), None);
+    }
+
+    #[test]
+    fn split_thousands_must_share_a_line_and_belong_to_the_same_counter() {
+        let total = |words: &[Word]| trophy_candidate(words, TROPHY_REGION).map(|(_, n)| n);
+        let prefix = word("1", 0.465, 0.20, 0.010);
+        let suffix = word("300", 0.490, 0.20, 0.034);
+        let power = word("11", 0.565, 0.20, 0.021);
+        assert_eq!(total(&[prefix.clone(), suffix.clone()]), Some(1300));
+        assert_eq!(total(&[power, suffix.clone(), prefix.clone()]), Some(1300));
+        assert_eq!(
+            total(&[prefix.clone(), word("007", 0.490, 0.20, 0.034)]),
+            Some(1007)
+        );
+        assert_eq!(
+            total(&[word("1", 0.465, 0.17, 0.010), suffix.clone()]),
+            None
+        );
+        assert_eq!(total(&[word("1", 0.420, 0.20, 0.010), suffix]), None);
+        assert_eq!(total(&[prefix, word("11", 0.565, 0.20, 0.021)]), Some(1));
+    }
+
+    #[test]
+    fn numeric_counters_allow_thousands_but_not_partial_labels() {
+        assert_eq!(trophy_number("0"), Some(0));
+        assert_eq!(trophy_number(&normalize("10,003")), Some(10_003));
+        for value in [
+            "", "o", "1l", "plus 9", "2 80", "1 000 0", "999999", "tier 5",
+        ] {
+            assert_eq!(trophy_number(value), None);
+        }
     }
     #[test]
     fn split_titles_and_confirmation() {

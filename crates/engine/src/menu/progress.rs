@@ -1,6 +1,6 @@
 use super::{
     Action, BACK, Gesture, Input, Intro, MENU_INTERVAL, Menu, NEVER, PROCEED, Phase, Recognition,
-    Reward, Screen, Selection, lobby, title_at,
+    Reward, Screen, Selection, TROPHY_READ_TIMEOUT, TrophySample, lobby, title_at,
 };
 use crate::{
     frame::Frame,
@@ -159,49 +159,6 @@ impl<R: Recognition> Menu<R> {
         Ok(self.restart_requested)
     }
 
-    fn after_match(
-        &mut self,
-        frame: &Frame,
-        words: &[Word],
-        friendly: bool,
-        previous: Option<(i64, f64, Option<u64>)>,
-        input: &mut dyn Input,
-        now: f64,
-    ) -> Result<bool> {
-        let Some((id, name)) = self.matches.pending_trophies.clone() else {
-            return Ok(false);
-        };
-        if !self.in_lobby || self.lobby.selected.is_empty() {
-            return Ok(false);
-        }
-        let key = brawler_key(&name);
-        if friendly || brawler_key(&self.lobby.selected) != key {
-            self.matches.pending_trophies = None;
-            return Ok(false);
-        }
-        let count = self.count(frame, words)?;
-        let first = previous
-            .filter(|(match_id, ..)| *match_id == id)
-            .map_or(now, |(_, start, _)| start);
-        let sample = (id, first, count);
-        if let Some(value) = count
-            && previous == Some(sample)
-            && input.enabled()?
-        {
-            save(input, || self.matches.confirm_trophies(value as i64))?;
-            if !self.matches.complete() && brawler_key(&self.matches.entry().brawler) == key {
-                self.trophy_sample = Some((self.matches.progress.index, count));
-            }
-        } else if now - first >= 3. {
-            self.matches.pending_trophies = None;
-        } else {
-            self.after_match = Some(sample);
-            self.state = "Reading post-match trophies".into();
-            return Ok(true);
-        }
-        Ok(false)
-    }
-
     fn manual_selection(&mut self, input: &mut dyn Input, allowed: bool, transition: bool) -> bool {
         let waiting = self.waiting_for_selection();
         if !(waiting && allowed && self.in_lobby) {
@@ -236,46 +193,83 @@ impl<R: Recognition> Menu<R> {
         input: &mut dyn Input,
         allowed: bool,
         friendly: bool,
+        stamp: f64,
     ) -> Result<Option<bool>> {
+        let pending = self.matches.pending_trophies;
+        let index = self.matches.progress.index;
         let entry = self.matches.entry();
-        let targeted = entry.trophies > 0;
-        let matching = entry.brawler.is_empty()
-            || brawler_key(&self.lobby.selected) == brawler_key(&entry.brawler);
-        if !self.in_lobby
-            || friendly
-            || !matching
-            || !targeted && (entry.brawler.is_empty() || self.matches.trophy_recorded)
-        {
+        let previous_entry = pending.is_some_and(|p| p.index != index);
+        let target = if previous_entry { 0 } else { entry.trophies };
+        let targeted = target > 0;
+        let track = !entry.brawler.is_empty() && !self.matches.trophy_recorded;
+        let should_read =
+            pending.is_some() || (targeted || track) && self.lobby.has_brawler(&entry.brawler);
+        if !self.in_lobby || friendly || !should_read {
             self.trophy_sample = None;
             return Ok(None);
         }
+
+        let previous = self.trophy_sample.filter(|s| s.index == index);
+        if previous.is_some_and(|s| stamp <= s.captured_at) {
+            return Ok(Some(false));
+        }
         let value = self.count(frame, words)?;
-        let index = self.matches.progress.index;
-        let sample = (index, value);
-        if value.is_none() || self.trophy_sample != Some(sample) {
-            self.trophy_sample = Some(sample);
-            if targeted || value.is_some() {
-                self.state = if value.is_none() {
-                    "Cannot read trophies. Check the trophy counter region in Settings."
+        let stable = previous.is_some_and(|s| s.value == value);
+        let since = previous
+            .filter(|_| pending.is_some() || stable)
+            .map_or(self.last_read, |s| s.since);
+        self.trophy_sample = Some(TrophySample {
+            index,
+            since,
+            captured_at: stamp,
+            value,
+        });
+        let expired = self.last_read - since >= TROPHY_READ_TIMEOUT;
+        let stale = pending.zip(value).is_some_and(|(p, n)| {
+            let reached = targeted && n >= target;
+            !reached && p.unchanged(n) && (p.won || targeted && !expired)
+        });
+        if let Some(count) = value
+            && stable
+            && !stale
+            && allowed
+            && input.enabled()?
+        {
+            let completed = save(input, || self.matches.record_trophies(count))?;
+            if completed || index != self.matches.progress.index || previous_entry {
+                self.trophy_sample = None;
+                self.state = if completed {
+                    "Queue complete"
                 } else {
-                    "Reading trophies"
+                    "Reading menu"
                 }
                 .into();
-                return Ok(Some(false));
-            }
-        } else if allowed && input.enabled()? {
-            let completed = save(input, || {
-                self.matches.record_trophies(value.unwrap() as i64, true)
-            })?;
-            if index != self.matches.progress.index {
-                self.trophy_sample = None;
-                if completed {
-                    self.state = "Queue complete".into();
-                }
                 return Ok(Some(completed));
             }
+            return Ok(None);
         }
-        Ok(None)
+
+        if !targeted {
+            if pending.is_some() && expired {
+                self.matches.pending_trophies = None;
+                self.trophy_sample = None;
+                return Ok(Some(self.matches.complete()));
+            }
+            if pending.is_none() && value.is_none() {
+                return Ok(None);
+            }
+        }
+        self.state = if !allowed {
+            "Menu input suspended"
+        } else if expired && (value.is_none() || stale) {
+            "Cannot read trophies. Check the trophy counter region in Settings."
+        } else if pending.is_some() {
+            "Reading post-match trophies"
+        } else {
+            "Reading trophies"
+        }
+        .into();
+        Ok(Some(false))
     }
 
     fn execute(
@@ -298,7 +292,10 @@ impl<R: Recognition> Menu<R> {
         let can_repeat = self
             .rematch
             .is_some_and(|(entry, _)| entry == self.matches.progress.index)
-            && now - lobby.at >= 1.2;
+            && now - lobby.at >= 1.2
+            && self
+                .rematch
+                .is_some_and(|(_, time)| (0.0..=8.).contains(&(now - time)));
         let again = if can_repeat && (result || transition) {
             lobby::again(words)
         } else {
@@ -317,10 +314,7 @@ impl<R: Recognition> Menu<R> {
             } else {
                 Action::status("Dismiss results")
             }
-        } else if self.matches.complete()
-            || transition && self.outcome.is_none()
-            || self.reconnecting
-        {
+        } else if self.matches.complete() || transition || self.reconnecting {
             lobby.dismiss(words, now, transition)
         } else {
             let entry = self.matches.entry();
@@ -329,12 +323,12 @@ impl<R: Recognition> Menu<R> {
             } else {
                 &entry.brawler
             };
-            let missing = group == "lobby" && !home;
+            let missing = group == "lobby" && home.is_none();
             let mut action = lobby.act(
                 if missing { &[] } else { words },
                 desired,
                 now,
-                self.outcome.is_some(),
+                home,
                 |group| self.templates.find(frame, Some(group)),
                 || input.keyboard(),
             )?;
@@ -345,7 +339,12 @@ impl<R: Recognition> Menu<R> {
         };
         if screen.is_none()
             && self.outcome.is_none()
-            && !home
+            && home.is_none()
+            && !self.matches.complete()
+            && self.matches.start.is_none()
+            && self.matches.pending_trophies.is_none()
+            && self.matches.entry().trophies == 0
+            && self.lobby.has_brawler(&self.matches.entry().brawler)
             && !self.lobby.selecting()
             && !connection
             && !action.sends_input()
@@ -393,7 +392,7 @@ struct Context<'a> {
     now: f64,
     transition: bool,
     connection: bool,
-    home: bool,
+    home: Option<Point>,
 }
 
 impl<R: Recognition> Menu<R> {
@@ -432,7 +431,6 @@ impl<R: Recognition> Menu<R> {
             return Ok(false);
         }
         self.next_scan = now + MENU_INTERVAL;
-        let previous = self.after_match.take();
         self.blocked = false;
         self.player_phase = None;
         let mut screen = if connection {
@@ -530,8 +528,11 @@ impl<R: Recognition> Menu<R> {
                 return Ok(false);
             }
         }
-        let home = matches!(group, "" | "lobby") && lobby::home(&words).is_some();
-        self.in_lobby = home && outcome.is_none();
+        let home = match group {
+            "" | "lobby" if outcome.is_none() => lobby::home(&words),
+            _ => None,
+        };
+        self.in_lobby = home.is_some();
         if self.in_lobby {
             self.showdown_hud = false;
             self.last_progress = Some(now);
@@ -585,11 +586,15 @@ impl<R: Recognition> Menu<R> {
         if self.in_lobby {
             self.friendly_match = friendly;
         }
-        if self.after_match(frame, &words, friendly, previous, input, now)? {
-            return Ok(false);
+        if self.in_lobby
+            && self.matches.pending_trophies.is_some()
+            && (friendly || brawler_key(&self.lobby.selected) != brawler_key(&self.matches.brawler))
+        {
+            self.matches.pending_trophies = None;
         }
+        let after_match = self.in_lobby && self.matches.pending_trophies.is_some();
         let returning = self.matches.complete();
-        if returning && self.in_lobby {
+        if returning && self.in_lobby && !after_match {
             self.state = "Queue complete".into();
             return Ok(true);
         }
@@ -610,19 +615,22 @@ impl<R: Recognition> Menu<R> {
             && self.outcome.as_deref().is_some_and(is_win)
             && played
             && finished == self.matches.progress.index
+            && (entry.trophies == 0 || self.matches.settings.trophy_streak)
             && !self.waiting_for_selection()
             && self.matches.playing_requested()
         {
             self.rematch = Some((finished, now));
         }
         let allowed = input.enabled()?;
-        if self.manual_selection(input, allowed, transition) {
-            return Ok(false);
+        if !after_match {
+            if self.manual_selection(input, allowed, transition) {
+                return Ok(false);
+            }
+            if !returning && allowed && self.in_lobby {
+                self.lobby.returned(&self.matches.entry().brawler, now);
+            }
         }
-        if !returning && allowed && self.in_lobby {
-            self.lobby.returned(&self.matches.entry().brawler, now);
-        }
-        if let Some(done) = self.check_goal(frame, &words, input, allowed, friendly)? {
+        if let Some(done) = self.check_goal(frame, &words, input, allowed, friendly, stamp)? {
             return Ok(done);
         }
         if allowed {

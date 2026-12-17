@@ -80,7 +80,13 @@ impl Supers {
                 return aim;
             }
         }
-        let offset = super_offset(t.objects, t.terrain?, t.frame.ratio(), t.entry, t.showdown)?;
+        let offset = super_offset(
+            t.objects,
+            t.terrain?,
+            t.frame.ratio(),
+            t.entry,
+            t.mode.showdown(),
+        )?;
         let range = t.entry.super_reach;
         let distance = offset[0].hypot(offset[1]);
         let dir = offset.map(|v| v / distance);
@@ -180,7 +186,7 @@ impl Supers {
                 && hud::charged(t.frame, start, [17, 35])
                 && let Some(mask) = t.terrain
                 && let Some([x, y]) =
-                    super_offset(t.objects, mask, t.frame.ratio(), t.entry, t.showdown)
+                    super_offset(t.objects, mask, t.frame.ratio(), t.entry, t.mode.showdown())
                 && x.hypot(y) >= 0.9 * t.entry.super_reach
             {
                 touch.tap(start, None)?;

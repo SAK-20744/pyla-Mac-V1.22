@@ -1,4 +1,3 @@
-//! One-way import. Never deserialize an entire foreign profile into Settings.
 use crate::{files, settings::Settings};
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
@@ -10,7 +9,6 @@ fn number(v: &Value) -> Option<f64> {
         .filter(|n| n.is_finite())
 }
 
-/// Import portable fields only. Ignore unknown files and never follow style paths.
 pub fn import(folder: &Path) -> Result<Settings> {
     let mut profile = json!({});
     let mut found = false;

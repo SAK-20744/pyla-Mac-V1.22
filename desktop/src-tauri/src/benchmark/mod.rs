@@ -9,8 +9,8 @@ use alyp_engine::{
     paths::Paths,
     replay::Source,
     runtime::{self, Runtime},
-    settings::{BRAWL_BALL, BRAWL_HOCKEY, DUO, GAME_MODES, SOLO, Settings, TRIO},
-    strategy::{Strategy, Tick},
+    settings::{GAME_MODES, Settings, TRIO},
+    strategy::{Mode, Strategy, Tick},
     vision::{Terrain, Vision},
 };
 use anyhow::{Context, Result, ensure};
@@ -313,9 +313,7 @@ pub fn run(paths: &Paths, profile: Option<&Path>, args: Options) -> Result<Value
                 settings: &settings,
                 now,
                 captured_at: captured,
-                showdown: matches!(mode, SOLO | DUO | TRIO)
-                    || mode == "auto" && record["showdown_hud"] == true,
-                ball: matches!(mode, BRAWL_BALL | BRAWL_HOCKEY),
+                mode: Mode::resolve(mode, record["showdown_hud"] == true, &objects),
             };
             let before = Instant::now();
             simulation.step(&tick, args.verify_terrain, mode)?;

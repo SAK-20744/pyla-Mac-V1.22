@@ -24,13 +24,12 @@ import {
 } from "lucide-react";
 import { Button } from "../ui/Button";
 import { AppSidebar } from "./app-sidebar";
-import { Checkbox } from "../ui/Checkbox";
 import { Debug } from "./debug-view";
 import { IconButton } from "../ui/IconButton";
 import { Logs } from "./logs-view";
-import { SettingsContent, SettingsPanel, Playstyles } from "./workspace";
+import { ResetSettings, SettingsContent, SettingsPanel, Playstyles } from "./workspace";
 import { History } from "./history-view";
-import { Profile, gameModes, readProfile } from "./profile";
+import { Profile, gameModeLabel, gameModes, readProfile } from "./profile";
 import { Dropdown } from "./dropdown";
 import { errorMessage } from "./error-message";
 import { Calibration } from "./calibration";
@@ -47,15 +46,22 @@ import { DisplayNameForm, Welcome } from "./display-name";
 import { playerTag, queueMoveLimit, reorderByTrophies, standings, trophyPositions } from "../roster.cjs";
 import { palettes, themeOptions } from "../themes.cjs";
 import { createPreview, PreviewClock, interruptionPhases, resultPhases, sessionLabels, sessionSnapshot } from "./session-state";
+import { LanguagePicker } from "./language-picker";
+import { sessionText, queueProgress } from "./i18n/session";
+import { applyLanguage, brawlerName, language, languages, loadLanguage, msg, systemLanguage, t } from "./i18n";
 
 const defaultProfile =
   'default_playstyle = "balanced"\n\n[[queue]]\nbrawler = ""\nmatches = 0\n';
 const deviceStates = new Map([
-  ["unauthorized", ["Unauthorized", "Approve USB debugging on the device. Open the device list to check authorization."]],
-  ["authorizing", ["Authorizing", "Waiting for Android to authorize this computer."]],
-  ["connecting", ["Connecting", "ADB is connecting to the selected device."]],
-  ["no permissions", ["Access denied", "Grant this computer access to the Android device."]],
+  ["unauthorized", [msg("Unauthorized"), msg("Approve USB debugging on the device. Open the device list to check authorization.")]],
+  ["authorizing", [msg("Authorizing"), msg("Waiting for Android to authorize this computer.")]],
+  ["connecting", [msg("Connecting"), msg("ADB is connecting to the selected device.")]],
+  ["no permissions", [msg("Access denied"), msg("Grant this computer access to the Android device.")]],
 ]);
+const themeLabels = {
+  system: msg("System"), light: msg("Light"), dark: msg("Dark"), ember: msg("Ember"), ocean: msg("Ocean"),
+  forest: msg("Forest"), plum: msg("Plum"), amber: msg("Amber"), christmas: msg("Christmas"),
+};
 function useMedia(query) {
   const media = useMemo(() => window.matchMedia(query), [query]);
   const [matches, setMatches] = useState(media.matches);
@@ -101,13 +107,15 @@ function App() {
   const [hidden, setHidden] = useState(() => document.hidden);
   const background = minimized || hidden;
   const [theme, setTheme] = useState(null);
-  const [sidebarDancer, setSidebarDancer] = useState(false);
+  const [system, setSystem] = useState(systemLanguage);
+  const [languagePreference, setLanguagePreference] = useState("");
+  const activeLanguage = language();
   const systemDark = useMedia("(prefers-color-scheme: dark)");
-  const reducedMotion = useMedia("(prefers-reduced-motion: reduce)");
   const resolvedTheme =
     theme === "system" ? (systemDark ? "dark" : "light") : theme;
   const lightChrome = resolvedTheme === "light" && displayName !== "";
   const [settingsTab, setSettingsTab] = useState("device");
+  const [settingsRevision, setSettingsRevision] = useState(0);
   const [roster, setRoster] = useState(null);
   const [editing, setEditing] = useState(null);
   const [editorFocus, requestEditorFocus] = useState(0);
@@ -173,15 +181,34 @@ function App() {
   async function saveDisplayName(displayName) {
     setDisplayName(await api("saveDisplayName", { displayName }));
   }
-  function changeSidebarDancer(enabled) {
+  function changeLanguage(preference) {
     task(async () => {
-      setSidebarDancer(enabled);
+      const catalog = await loadLanguage(preference, system,
+        resolved => api("setLanguage", { language: preference, resolved }));
+      applyLanguage(catalog);
+      setLanguagePreference(preference);
+    });
+  }
+  function resetSettings() {
+    return task(async () => {
+      const previous = workspace.current;
+      workspace.current = null;
+      let defaults;
       try {
-        await api("setSidebarDancer", { enabled });
-      } catch (error) {
-        setSidebarDancer(!enabled);
-        throw error;
+        defaults = await api("resetSettings", { profile, name, resolved: system.code });
+      } finally {
+        workspace.current = defaults ? { name, profile: defaults.profile } : previous;
       }
+      applyLanguage(await loadLanguage("", system, () => defaults.catalog));
+      setLanguagePreference("");
+      setTheme("dark");
+      restored({ name, profile: defaults.profile });
+      setSavedProfile(defaults.profile);
+      setCapture(null);
+      setPoints([]);
+      setShowTimings(false);
+      setSettingsRevision(value => value + 1);
+      return true;
     });
   }
   async function task(fn) {
@@ -219,10 +246,10 @@ function App() {
     try {
       await image.decode();
     } catch {
-      throw Error("Could not read the screenshot. Choose another image.");
+      throw Error(t("Could not read the screenshot. Choose another image."));
     }
     if (image.naturalWidth <= image.naturalHeight) {
-      throw Error("Open a landscape screenshot of the game.");
+      throw Error(t("Open a landscape screenshot of the game."));
     }
     setCapture(screenshot);
     setPoints([]);
@@ -241,9 +268,18 @@ function App() {
   }
   useEffect(() => {
     api("init")
-      .then((v) => {
+      .then(async (v) => {
+        const preferred = systemLanguage(v.systemLanguages);
+        const preference = Object.hasOwn(languages, v.language) ? v.language : "";
+        try {
+          applyLanguage(await loadLanguage(preference, preferred, resolved => api("loadLanguage", { resolved })));
+          setLanguagePreference(preference);
+        } catch (error) {
+          failure(error);
+          setLanguagePreference("en");
+        }
+        setSystem(preferred);
         setTheme(themeOptions.includes(v.theme) ? v.theme : "dark");
-        setSidebarDancer(v.sidebarDancer);
         setSerial(v.device);
         setAddress(v.deviceAddress);
         setRoster({ tag: v.rosterTag, roster: v.roster });
@@ -275,8 +311,11 @@ function App() {
     api("theme", { preference: theme, resolved: resolvedTheme }).catch(failure);
   }, [theme, resolvedTheme, api]);
   useLayoutEffect(() => {
-    api("windowChrome", { light: lightChrome }).catch(failure);
-  }, [lightChrome, api]);
+    api("windowChrome", {
+      light: lightChrome,
+      labels: { minimize: t("Minimize"), maximize: t("Maximize"), restore: t("Restore"), close: t("Close") },
+    }).catch(failure);
+  }, [lightChrome, activeLanguage, api]);
   useLayoutEffect(() => {
     workspace.current = { profile, name };
     if (!hydrated.current) return;
@@ -410,8 +449,8 @@ function App() {
         setManualAddress(false);
       } catch (cause) {
         const message = errorMessage(cause);
-        const reason = /^timed out\.?$/i.test(message) ? "The request timed out." : message;
-        throw new Error(`Couldn’t start the session. ${reason}`, { cause });
+        const reason = /^timed out\.?$/i.test(message) ? t("The request timed out.") : message;
+        throw new Error(t("Couldn’t start the session. {reason}", { reason }), { cause });
       } finally {
         setStarting(false);
       }
@@ -476,7 +515,9 @@ function App() {
     document.addEventListener("keydown", handle);
     return () => document.removeEventListener("keydown", handle);
   }, []);
-  const parsed = useMemo(() => readProfile(profile), [profile]);
+  const parsed = useMemo(() => readProfile(profile), [profile, activeLanguage]);
+  const profileName = name === "Default profile" ? t("Default profile")
+    : name === "Restored workspace" ? t("Restored workspace") : name;
   const draftQueue = useMemo(
     () => (parsed.error ? [] : (parsed.doc?.queue ?? [{}])),
     [parsed],
@@ -532,40 +573,46 @@ function App() {
     };
   }, [page, background, displayName, status.active, busy, deviceReady, deviceScan, devices, manualAddress, picker, serial, address]);
   const profileIssue = parsed.error
-    ? "Fix the profile in Brawlers."
+    ? t("Fix the profile in Brawlers.")
     : parsed.issue;
-  let setupIssue = profileIssue;
+  let deviceIssue;
   if (!deviceReady) {
-    if (checkingDevice) setupIssue = "Checking connected devices…";
-    else if (devices === null) setupIssue = "Couldn’t check Android devices.";
-    else if (!serial) setupIssue = Object.keys(devices).length
-      ? "Select an Android device to start." : "No Android device connected.";
-    else if (!deviceState) setupIssue = "Reconnect the selected device or choose another.";
-    else setupIssue = deviceStates.get(deviceState)?.[1] || `ADB reports ${deviceState}. Start Android normally or choose another device.`;
+    if (checkingDevice) deviceIssue = t("Checking connected devices…");
+    else if (devices === null) deviceIssue = t("Couldn’t check Android devices.");
+    else if (!serial) deviceIssue = Object.keys(devices).length
+      ? t("Select an Android device to start.") : t("No Android device connected.");
+    else if (!deviceState) deviceIssue = t("Reconnect the selected device or choose another.");
+    else deviceIssue = deviceStates.has(deviceState)
+      ? t(deviceStates.get(deviceState)[1])
+      : t("ADB reports {state}. Start Android normally or choose another device.", { state: deviceState });
   }
   const queueEntry = status.phase === "returning-lobby"
     ? null : queue[status.active ? (status.queue_index ?? 0) : 0];
   const activeGameMode = status.active && status.game_mode !== "auto"
-    ? gameModes.find(([mode]) => mode === status.game_mode)?.[1]
+    ? gameModeLabel(status.game_mode)
     : null;
-  const phaseLabel = status.active ? sessionLabels.get(status.phase) : null;
+  const phaseLabel = status.active && sessionLabels.has(status.phase) ? t(sessionLabels.get(status.phase)) : null;
   const sessionLocked = busy || status.phase === "stopping";
   const pendingSelection = status.active && !status.paused && status.phase !== "stopping"
     ? status.selection
     : null;
   const sessionMessage = pendingSelection
-    ? `Select ${pendingSelection.brawler} in Brawl Stars and return to the lobby.`
+    ? t("Select {brawler} in Brawl Stars and return to the lobby.", { brawler: brawlerName(pendingSelection.brawler) })
     : status.failed || status.state === "Ready" || (status.active && status.phase === "selection")
       ? null
-      : status.state;
+      : sessionText(status.state);
   const sessionResult = !status.active && !starting && resultPhases.has(status.phase)
     ? sessionMessage : null;
   const dashboardNotice = status.active ? sessionMessage
-    : setupIssue || (!starting && !sessionResult ? sessionMessage : null);
+    : deviceIssue || (!profileIssue && !starting && !sessionResult ? sessionMessage : null);
+  const startDescription = [
+    dashboardNotice && "session-state-detail",
+    profileIssue && "profile-issue",
+  ].filter(Boolean).join(" ");
   const barMessage = (pendingSelection || page !== "debug" && interruptionPhases.has(status.phase))
     && sessionMessage !== phaseLabel ? sessionMessage : null;
   const sessionActions = status.active && (
-    <div className="bot-actions" role="group" aria-label="Session controls">
+    <div className="bot-actions" role="group" aria-label={t("Session controls")}>
       <Button
         variant="outline"
         size="sm"
@@ -575,7 +622,7 @@ function App() {
         })}
       >
         {status.paused ? <RotateCcw /> : <Pause />}
-        {status.paused ? "Resume" : "Pause"}
+        {status.paused ? t("Resume") : t("Pause")}
       </Button>
       <Button
         variant="destructive-outline"
@@ -584,7 +631,7 @@ function App() {
         onClick={() => task(async () => accept(await api("stop")))}
       >
         <Square />
-        Stop
+        {t("Stop")}
       </Button>
     </div>
   );
@@ -598,7 +645,7 @@ function App() {
         accept(await api("confirmSelection", { id: pendingSelection.id }));
       })}
     >
-      Confirm {pendingSelection.brawler}
+      {t("Confirm {brawler}", { brawler: brawlerName(pendingSelection.brawler) })}
     </Button>
   );
   function saveQueue(rows, nextSelection) {
@@ -645,7 +692,7 @@ function App() {
       if (result.queue) {
         if (parsed.error)
           throw Error(
-            "Fix the current TOML profile before importing a Pyla queue.",
+            t("Fix the current TOML profile before importing a Pyla queue."),
           );
         editProfile(stringify({ ...parsed.doc, queue: result.queue }));
         setEditing(null);
@@ -671,7 +718,7 @@ function App() {
   const addressError = deviceError?.command === "connect" ? deviceError : null;
   const deviceMenu = (
     <Dialog
-      title="Connect by address"
+      title={t("Connect by address")}
       className="device-dialog"
       finalFocus={deviceTrigger}
       initialFocus={addressField}
@@ -692,7 +739,7 @@ function App() {
             setDeviceError({
               command: "connect",
               invalid: true,
-              message: match ? "Enter a port between 1 and 65535." : "Enter a host and port, such as 127.0.0.1:5555.",
+              message: match ? t("Enter a port between 1 and 65535.") : t("Enter a host and port, such as 127.0.0.1:5555."),
             });
             addressField.current?.focus();
             return;
@@ -700,11 +747,11 @@ function App() {
           scanDevices("connect");
         }}
       >
-        <label htmlFor="adb-address">ADB address</label>
+        <label htmlFor="adb-address">{t("ADB address")}</label>
         <input
           id="adb-address"
           ref={addressField}
-          placeholder="host:port"
+          placeholder={t("host:port")}
           value={address}
           disabled={deviceScan === "connect" || busy || status.active}
           spellCheck={false}
@@ -722,7 +769,7 @@ function App() {
           type="submit"
           disabled={!!deviceScan || busy || !address.trim() || status.active}
         >
-          {deviceScan === "connect" ? "Connecting…" : "Connect"}
+          {deviceScan === "connect" ? t("Connecting…") : t("Connect")}
         </Button>
       </form>
     </Dialog>
@@ -741,7 +788,6 @@ function App() {
           toggle={sidebarToggle}
           background={background}
           onError={failure}
-          showDancer={sidebarDancer && !background && !reducedMotion}
         />}
         <main
           className="workspace"
@@ -751,24 +797,24 @@ function App() {
             {!sidebar && (
               <IconButton
                 icon={PanelLeft}
-                label="Show sidebar"
+                label={t("Show sidebar")}
                 {...sidebarToggle}
               />
             )}
           </header>
           {page !== "session" && status.active && (
-            <section className="session-bar" aria-label="Active session">
-              <div className="session-summary">
+            <section className="session-bar" aria-label={t("Active session")}>
+              <div className="session-bar-info">
                 <button
                   className="session-link"
-                  aria-label="Open session dashboard"
-                  title={queueEntry?.brawler || serial}
+                  aria-label={t("Open session dashboard")}
+                  title={brawlerName(queueEntry?.brawler) || serial}
                   onClick={() => go("session")}
                 >
-                  {queueEntry?.brawler || serial || "Session"}
+                  {brawlerName(queueEntry?.brawler) || serial || t("Session")}
                 </button>
                 <div className="session-bar-status" id="session-state-detail" role="status">
-                  {barMessage || phaseLabel || "Running"}
+                  {barMessage || phaseLabel || t("Running")}
                 </div>
               </div>
               {confirmBrawler}
@@ -778,10 +824,10 @@ function App() {
           {(error || (statusError && statusError !== dismissedStatusError)) && (
             <div className="workspace-error">
               <CircleAlert aria-hidden="true" />
-              <span role="alert">{error || statusError}</span>
+              <span role="alert">{sessionText(error || statusError)}</span>
               <IconButton
                 icon={X}
-                label="Dismiss error"
+                label={t("Dismiss error")}
                 onClick={() => {
                   if (error) setError("");
                   else setDismissedStatusError(statusError);
@@ -793,7 +839,7 @@ function App() {
             <section
               className="page dashboard"
               tabIndex={0}
-              aria-label="Dashboard controls"
+              aria-label={t("Dashboard controls")}
             >
               <DashboardBanner theme={resolvedTheme} displayName={displayName} entry={queueEntry} status={status} />
               <div className="dashboard-desk">
@@ -823,16 +869,16 @@ function App() {
                     <SelectTrigger
                       ref={deviceTrigger}
                       className="dashboard-device-picker"
-                      aria-label="Select Android device"
+                      aria-label={t("Select Android device")}
                       aria-describedby={!deviceReady && dashboardNotice ? "selected-android-device session-state-detail" : "selected-android-device"}
                     >
                       <Monitor aria-hidden="true" />
                       <span id="selected-android-device" title={visibleDevice || undefined}>
-                        {visibleDevice || "Select device"}
+                        {visibleDevice || t("Select device")}
                       </span>
                     </SelectTrigger>
                     <SelectPopup>
-                      <SelectPrimitive.Group className="device-options" aria-label="Android devices">
+                      <SelectPrimitive.Group className="device-options" aria-label={t("Android devices")}>
                         {deviceIds.map((id) => {
                           const state = devices[id];
                           return (
@@ -847,7 +893,7 @@ function App() {
                                 <span title={id}>{id}</span>
                                 {state !== "device" && (
                                   <small>
-                                    {deviceStates.get(state)?.[0] || state}
+                                    {deviceStates.has(state) ? t(deviceStates.get(state)[0]) : state}
                                   </small>
                                 )}
                               </span>
@@ -859,9 +905,9 @@ function App() {
                             {deviceError.message}
                           </p>
                         )}
-                        <SelectItem value="add" label="Add by address">
+                        <SelectItem value="add" label={t("Add by address")}>
                           <span className="device-option">
-                            <Plus aria-hidden="true" /> Add by address
+                            <Plus aria-hidden="true" /> {t("Add by address")}
                           </span>
                         </SelectItem>
                       </SelectPrimitive.Group>
@@ -872,10 +918,10 @@ function App() {
                     <div className="bot-actions">
                       <div className="dashboard-game-mode">
                         <Dropdown
-                          label="Game mode"
+                          label={t("Game mode")}
                           icon={Gamepad2}
                           value={parsed.doc?.game_mode ?? "auto"}
-                          options={gameModes}
+                          options={gameModes.map(([mode, label]) => [mode, t(label)])}
                           disabled={busy || Boolean(parsed.error)}
                           onChange={(game_mode) =>
                             editProfile(stringify({ ...parsed.doc, game_mode }))
@@ -888,18 +934,16 @@ function App() {
                         disabled={
                           busy ||
                           deviceScan === "connect" ||
-                          Boolean(setupIssue)
+                          Boolean(deviceIssue || profileIssue)
                         }
-                        aria-describedby={
-                          dashboardNotice ? "session-state-detail" : undefined
-                        }
+                        aria-describedby={startDescription || undefined}
                         aria-busy={starting}
                         onClick={start}
                       >
                         {starting ? (
-                          <><LoaderCircle className="motion-safe:animate-spin" /> Starting…</>
+                          <><LoaderCircle className="motion-safe:animate-spin" /> {t("Starting…")}</>
                         ) : (
-                          <><Power /> Start</>
+                          <><Power /> {t("Start")}</>
                         )}
                       </Button>
                     </div>
@@ -908,29 +952,30 @@ function App() {
                 <div className="dashboard-feedback">
                   {sessionResult && <p className="session-result" role="status">{sessionResult}</p>}
                   {(phaseLabel || dashboardNotice) && (
-                    <div id="session-state-detail" role="status">
-                      {phaseLabel && !pendingSelection && phaseLabel !== dashboardNotice && (
-                        <strong>{phaseLabel}</strong>
+                    <div className="dashboard-notice">
+                      <div id="session-state-detail" role="status">
+                        {phaseLabel && !pendingSelection && phaseLabel !== dashboardNotice && (
+                          <strong>{phaseLabel}</strong>
+                        )}
+                        {dashboardNotice && <p>{dashboardNotice}</p>}
+                      </div>
+                      {!status.active && deviceIssue && !checkingDevice && (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={busy || Boolean(deviceScan)}
+                          onClick={() => scanDevices()}
+                        >
+                          <RotateCcw />
+                          {t("Refresh devices")}
+                        </Button>
                       )}
-                      {dashboardNotice && <p>{dashboardNotice}</p>}
+                      {confirmBrawler}
                     </div>
                   )}
-                  {!status.active && !deviceReady && !checkingDevice && (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      disabled={busy || Boolean(deviceScan)}
-                      onClick={() => scanDevices()}
-                    >
-                      <RotateCcw />
-                      Refresh devices
-                    </Button>
-                  )}
                   {!status.active && profileIssue && (
-                    <div className="session-recovery">
-                      {setupIssue !== profileIssue && (
-                        <p className="hint">{profileIssue}</p>
-                      )}
+                    <div className="dashboard-notice">
+                      <p id="profile-issue" role="status">{profileIssue}</p>
                       <Button
                         size="sm"
                         variant="outline"
@@ -940,11 +985,10 @@ function App() {
                           else editQueueEntry(parsed.issueIndex);
                         }}
                       >
-                        {parsed.error ? "Edit TOML source" : draftQueue.length ? "Edit queue" : "Choose a brawler"}
+                        {parsed.error ? t("Edit TOML source") : draftQueue.length ? t("Edit queue") : t("Choose a brawler")}
                       </Button>
                     </div>
                   )}
-                  {confirmBrawler}
                 </div>
               </div>
             </section>
@@ -955,13 +999,16 @@ function App() {
               {...{ preview, status, statusError, task, api, showTimings, setShowTimings }} />
           ) : page === "settings" ? (
             <section className="page settings-page">
-              <h1>Settings</h1>
-              <nav className="settings-tabs" aria-label="Settings sections">
+              <header className="tools spread">
+                <h1>{t("Settings")}</h1>
+                <ResetSettings disabled={busy} onReset={resetSettings} />
+              </header>
+              <nav className="settings-tabs" aria-label={t("Settings sections")}>
                 {[
-                  ["appearance", "Appearance"],
-                  ["device", "Device & performance"],
-                  ["integrations", "Integrations"],
-                  ["data", "Data"],
+                  ["appearance", t("Appearance")],
+                  ["device", t("Device & performance")],
+                  ["integrations", t("Integrations")],
+                  ["data", t("Data")],
                 ].map(([key, label]) => (
                   <Button
                     key={key}
@@ -973,23 +1020,24 @@ function App() {
                   </Button>
                 ))}
               </nav>
-              <SettingsContent key={settingsTab}>
+              <SettingsContent key={settingsTab + settingsRevision}>
                 {settingsTab === "appearance" && (
                   <div className="settings-stack">
                     <section className="box settings-card personalization-card">
-                      <h2>Personalization</h2>
+                      <h2>{t("Personalization")}</h2>
                       <DisplayNameForm
                         name={displayName ?? ""}
                         onSave={saveDisplayName}
                       />
-                      <label className="checkbox-label">
-                        <Checkbox checked={sidebarDancer} disabled={busy} onCheckedChange={changeSidebarDancer} />
-                        Show sidebar dancer
-                        {sidebarDancer && reducedMotion && <span className="muted">Paused by reduced motion</span>}
-                      </label>
+                      <LanguagePicker
+                        preference={languagePreference}
+                        system={system}
+                        disabled={busy}
+                        onChange={changeLanguage}
+                      />
                     </section>
                     <section className="box settings-card">
-                      <h2 id="appearance-theme-label">Theme</h2>
+                      <h2 id="appearance-theme-label">{t("Theme")}</h2>
                       <div className="theme-options" role="radiogroup" aria-labelledby="appearance-theme-label">
                         {themeOptions.map((key) => (
                           <label
@@ -1026,7 +1074,7 @@ function App() {
                               })}
                             </span>
                             <span className="theme-name">
-                              {palettes[key]?.label || "System"}
+                              {t(themeLabels[key] ?? palettes[key]?.label ?? key)}
                               {theme === key && <Check aria-hidden="true" />}
                             </span>
                           </label>
@@ -1037,7 +1085,8 @@ function App() {
                 )}
                 {settingsTab === "device" && (
                   <SettingsPanel
-                    {...{ parsed, busy, name, saved }}
+                    {...{ parsed, busy, saved }}
+                    name={profileName}
                     request={api}
                     setProfile={editProfile}
                     save={saveProfile}
@@ -1055,10 +1104,10 @@ function App() {
                 {settingsTab === "data" && (
                   <div className="tools">
                     <Button variant="outline" disabled={busy} onClick={() => task(() => api("workspaceFolder"))}>
-                      <FolderOpen /> Open workspace folder
+                      <FolderOpen /> {t("Open workspace folder")}
                     </Button>
                     <Button variant="outline" disabled={busy} onClick={() => task(() => api("historyFolder"))}>
-                      <FolderOpen /> Open history folder
+                      <FolderOpen /> {t("Open history folder")}
                     </Button>
                   </div>
                 )}
@@ -1097,7 +1146,8 @@ function App() {
             />
           ) : page === "profile" ? (
             <Profile
-              {...{ profile, parsed, name, busy, editing, setEditing, editorFocus, selectEntry, saved }}
+              {...{ profile, parsed, busy, editing, setEditing, editorFocus, selectEntry, saved }}
+              name={profileName}
               raw={profileSource}
               setRaw={setProfileSource}
               finishEditing={() => editQueueEntry(null)}
@@ -1148,15 +1198,11 @@ function App() {
               active={Boolean(status.active)}
               busy={busy}
               activeIndex={status.queue_index}
-              progress={page === "session" && status.matches != null ? null :
-                status.trophies == null
-                  ? status.progress
-                  : `${status.progress} (${status.trophies} trophies)`
-              }
+              progress={page === "session" && status.matches != null ? null : queueProgress(status, queue.length)}
               issue={
                 !status.active &&
                 (parsed.error
-                  ? "Fix the profile in Brawlers before starting."
+                  ? t("Fix the profile in Brawlers before starting.")
                   : draftQueue.length
                     ? parsed.issue
                     : null)
@@ -1167,20 +1213,20 @@ function App() {
       </div>}
       {quitting && (
         <div className="closing-overlay" role="status">
-          Closing…
+          {t("Closing…")}
         </div>
       )}
       {closeError && (
         <Dialog
-          title="Could not save workspace"
+          title={t("Could not save workspace")}
           className="workspace-close-error"
           onClose={() => setCloseError("")}
         >
           <div className="dialog-body">
-            <p role="alert">{closeError}</p>
+            <p role="alert">{sessionText(closeError)}</p>
             <div className="tools closing-actions">
               <Button variant="ghost" onClick={() => setCloseError("")}>
-                Keep open
+                {t("Keep open")}
               </Button>
               <Button
                 variant="destructive-outline"
@@ -1189,9 +1235,9 @@ function App() {
                   api("discardAndClose").catch(failure);
                 }}
               >
-                Quit without saving
+                {t("Quit without saving")}
               </Button>
-              <Button onClick={saveAndClose}>Try again</Button>
+              <Button onClick={saveAndClose}>{t("Try again")}</Button>
             </div>
           </div>
         </Dialog>

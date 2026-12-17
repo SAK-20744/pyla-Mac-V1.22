@@ -16,6 +16,8 @@ On macOS 15 or newer, quit Alyp, extract the ZIP and drag the entire Alyp.app to
 
 ## Upstream downloads
 
+
+
 [Windows x64](https://github.com/sonREvenge/Alyp/releases/latest/download/Alyp-windows-x64.zip) · [Mac with Apple silicon](https://github.com/sonREvenge/Alyp/releases/latest/download/Alyp-macos-arm64.zip) · [Mac with Intel](https://github.com/sonREvenge/Alyp/releases/latest/download/Alyp-macos-x86_64.zip)
 
 On Windows, extract the whole ZIP to a new folder and run `Alyp.exe`. Keep the files together. If Windows asks for [WebView2](https://developer.microsoft.com/microsoft-edge/webview2/), install the Evergreen Runtime. On macOS 15 or later, move `Alyp.app` to Applications. All downloads include ADB and the vision models.

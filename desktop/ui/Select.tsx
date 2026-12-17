@@ -16,7 +16,7 @@ function SelectTrigger({
       className={cn(
         "relative inline-flex cursor-pointer select-none items-center justify-between gap-2 border rounded-lg text-left text-base outline-none data-disabled:pointer-events-none data-disabled:opacity-64 sm:text-sm [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4.5 sm:[&_svg:not([class*='size-'])]:size-4",
         "w-full min-w-36 border-[color:var(--field-border)] bg-background not-dark:bg-clip-padding text-foreground shadow-xs/5 before:pointer-events-none before:absolute before:inset-0 before:rounded-[calc(var(--radius-lg)-1px)] not-data-disabled:not-focus-visible:not-aria-invalid:not-data-pressed:before:shadow-[0_1px_--theme(--color-black/4%)] pointer-coarse:after:absolute pointer-coarse:after:size-full pointer-coarse:after:min-h-11 focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-ring aria-invalid:border-destructive/36 focus-visible:aria-invalid:border-destructive/64 dark:bg-input/32 dark:not-data-disabled:not-focus-visible:not-aria-invalid:not-data-pressed:before:shadow-[0_-1px_--theme(--color-white/6%)] [&_svg:not([class*='opacity-'])]:opacity-80 [&_svg:not([class*='text-'])]:text-icon-muted [[data-disabled],:focus-visible,[aria-invalid],[data-pressed]]:shadow-none",
-        "min-h-9 px-[calc(--spacing(3)-1px)] sm:min-h-8",
+        "min-h-9 px-[calc(--spacing(3)-1px)] py-1 sm:min-h-8",
         className,
       )}
       data-slot="select-trigger"
@@ -34,7 +34,7 @@ function SelectValue({ className, ...props }: SelectPrimitive.Value.Props) {
   return (
     <SelectPrimitive.Value
       className={cn(
-        "flex-1 truncate data-placeholder:text-placeholder",
+        "min-w-0 flex-1 leading-snug whitespace-normal wrap-anywhere [text-spacing-trim:space-all] data-placeholder:text-placeholder",
         className,
       )}
       data-slot="select-value"
@@ -49,7 +49,7 @@ function SelectPopup({ children }: { children: React.ReactNode }) {
       <SelectPrimitive.Positioner
         align="start"
         alignItemWithTrigger={false}
-        className="z-[130] select-none"
+        className="z-[130] max-w-(--available-width) select-none"
         data-slot="select-positioner"
         side="bottom"
         sideOffset={4}
@@ -99,7 +99,7 @@ function SelectItem({
       {...props}
     >
       <SelectPrimitive.ItemText
-        className="min-w-0 flex-1 [&_svg:not([class*='text-'])]:text-muted-foreground"
+        className="min-w-0 flex-1 wrap-anywhere [text-spacing-trim:space-all] [&_svg:not([class*='text-'])]:text-muted-foreground"
         data-slot="select-item-text"
       >
         {children}

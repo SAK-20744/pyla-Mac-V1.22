@@ -145,6 +145,16 @@ impl Default for Entry {
 }
 
 impl Entry {
+    pub(crate) fn safe_range(&self) -> f64 {
+        if self.retreat_range > 0. {
+            self.retreat_range
+        } else if self.style == "survive" {
+            self.reach * 0.7
+        } else {
+            self.reach * 0.45
+        }
+    }
+
     pub fn targeted(&self) -> bool {
         self.matches > 0 || self.wins > 0 || self.trophies > 0
     }
@@ -223,6 +233,7 @@ pub struct Settings {
     pub frozen_screen_restart: u32,
     pub no_detections_restart: u32,
     pub play_again_on_win: bool,
+    pub trophy_streak: bool,
     pub press_showdown_exit: bool,
     pub low_memory_cpu: bool,
     pub gpu_fp16: bool,
@@ -274,6 +285,7 @@ impl Default for Settings {
             frozen_screen_restart: 60,
             no_detections_restart: 300,
             play_again_on_win: false,
+            trophy_streak: false,
             press_showdown_exit: true,
             low_memory_cpu: false,
             gpu_fp16: false,
@@ -307,6 +319,25 @@ impl Settings {
         let data: Value = toml::from_str(raw.trim_start_matches('\u{feff}'))
             .map_err(|e: toml::de::Error| anyhow::anyhow!("Invalid profile. {}", e.message()))?;
         Self::from_value(data)
+    }
+
+    pub fn reset_preferences(raw: &str) -> Result<String> {
+        let mut profile: toml::Table = toml::from_str(raw.trim_start_matches('\u{feff}'))
+            .map_err(|e: toml::de::Error| anyhow::anyhow!("Invalid profile. {}", e.message()))?;
+        let defaults = toml::Table::try_from(Self::default())?;
+        profile.remove("objective_confidence");
+        profile.retain(|key, _| {
+            matches!(
+                key,
+                "queue"
+                    | "player_tag"
+                    | "pyla_styles"
+                    | "custom_priorities"
+                    | "default_playstyle"
+                    | "brawler_playstyles"
+            ) || !defaults.contains_key(key)
+        });
+        Ok(toml::to_string(&profile)?)
     }
 
     pub fn from_value(mut data: Value) -> Result<Self> {
@@ -687,6 +718,38 @@ pub fn import_pyla_queue(path: &Path) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn resetting_preferences_preserves_the_queue_and_playstyles() -> Result<()> {
+        let content = r##"
+player_tag = "#QQ2"
+default_playstyle = "support"
+custom_priorities = ["opponents", "objectives", "allies", "explore", "hold"]
+[pyla_styles]
+Example = "move()"
+[brawler_playstyles]
+bull = "pyla:Example"
+[[queue]]
+brawler = "Bull"
+trophies = 1000
+manual_selection = true
+[[queue]]
+brawler = "Colt"
+wins = 5
+"##;
+        let raw = format!(
+            "threads=1\nprovider='cpu'\nconfidence=0.42\nobjective_confidence=0.43\nsmooth_movement=false\nrecord_trace=true\nviewport=[0.1,0.1,0.9,0.9]\ntrophy_region=[0.9,0.1,0.1,0.2]\n{content}"
+        );
+        let reset = Settings::reset_preferences(&raw)?;
+        assert_eq!(Settings::parse(&reset)?, Settings::parse(content)?);
+        assert_eq!(Settings::reset_preferences(&reset)?, reset);
+        assert_eq!(
+            Settings::reset_preferences("queue=[]\ncontrols={}")?.trim(),
+            "queue = []"
+        );
+        assert!(Settings::reset_preferences("broken = [").is_err());
+        Ok(())
+    }
+
     #[test]
     fn every_catalog_entry_can_round_trip_and_keep_individual_defaults() -> Result<()> {
         for row in CATALOG.values() {

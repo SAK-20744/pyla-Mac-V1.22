@@ -101,7 +101,7 @@ pub(super) fn query(
         return Ok(json!(points));
     }
     let dir = if tick.settings.smooth_movement && op == 0. {
-        steering::direction(&grid, scene.mask, scene, &path, Some(goal))
+        steering::direction(&grid, scene, &path, Some(goal))
     } else {
         step(&path).and_then(unit)
     };

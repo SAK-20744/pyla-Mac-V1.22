@@ -21,13 +21,56 @@ async (session) => {
   };
   const fill = (input, value) => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, value);
-    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.dispatchEvent(new InputEvent("input", {
+      bubbles: true, inputType: value ? "insertText" : "deleteContentBackward", data: value || null,
+    }));
   };
   const choose = async (selector, label) => {
     find(selector).click();
     await until(() => byName('[role="option"]', label), "Missing option " + label);
     byName('[role="option"]', label).click();
     await until(() => find(selector).textContent.trim() === label, "Option not selected " + label);
+  };
+  const checkDialog = (content) => {
+    const dialog = find('[data-slot="dialog-popup"]');
+    const bounds = dialog.getBoundingClientRect();
+    const heading = dialog.querySelector(".dialog-heading");
+    const body = dialog.querySelector(content).getBoundingClientRect();
+    const title = heading.firstElementChild.getBoundingClientRect();
+    const close = heading.querySelector("button").getBoundingClientRect();
+    check(bounds.top >= 0 && bounds.bottom <= innerHeight + 1, "Dialog exceeds window height");
+    check(dialog.scrollWidth <= dialog.clientWidth + 1, "Dialog overflows horizontally");
+    check(Math.abs(body.left - title.left) < 2 && Math.abs(body.right - close.right) < 2,
+      "Misaligned heading in " + heading.textContent);
+    check(body.width > bounds.width - 64, "Unused space in " + heading.textContent);
+  };
+  const checkEmptyQueue = async (navigate) => {
+    const clear = byName(".queue-dock button", "Clear queue");
+    const cancel = () => byName(".confirm-dialog button", "Cancel");
+    clear.click();
+    await until(() => cancel() && document.activeElement === cancel(), "Clear queue did not focus Cancel");
+    checkDialog("p");
+    cancel().click();
+    await until(() => !cancel() && document.activeElement === clear, "Clear queue lost focus");
+    check(!clear.disabled, "Cancelling removed the queue");
+    clear.click();
+    await until(cancel, "Cannot reopen clear confirmation");
+    byName(".confirm-dialog button", "Clear queue").click();
+    await until(() => clear.disabled && !cancel(), "Could not empty the queue");
+    await until(() => document.activeElement === find('.queue-dock [aria-label="Load queue"]'),
+      "Empty queue lost keyboard focus");
+    await navigate("Dashboard");
+    const action = (name) => byName(".dashboard-feedback button", name);
+    await until(() => action("Refresh devices") && action("Choose a brawler"), "Missing setup actions");
+    const feedback = find(".dashboard-feedback");
+    check(feedback.scrollHeight <= feedback.clientHeight + 1, "Dashboard clips setup actions");
+    const start = find(".start-session");
+    check(start.disabled, "Incomplete setup allows starting");
+    const reasons = start.getAttribute("aria-describedby").split(" ");
+    check(reasons.length === 2 && reasons.every(id => document.getElementById(id)?.textContent),
+      "Missing start requirements");
+    action("Choose a brawler").click();
+    await until(() => find(".brawler-catalog"), "Cannot choose a brawler after clearing");
   };
   const checkQueue = async () => {
     const tile = (index) => find('[data-queue-index="' + index + '"]');
@@ -66,11 +109,51 @@ async (session) => {
     await navigate("Settings");
     byName(".settings-tabs button", "Device & performance").click();
     await until(() => byName("button", "Calibrate touch controls"), "Missing calibration command");
+    const inference = '[aria-label="Inference device"]';
+    const capture = '[aria-label="Capture"]';
+    if (size === "normal") {
+      check(find(inference).textContent.trim() === "Automatic", "Inference device did not reset");
+      check(find(capture).textContent.trim() === "Automatic", "Capture method did not reset");
+      await choose(inference, "CPU");
+      await choose(capture, "PNG snapshots");
+    } else {
+      check(find(inference).textContent.trim() === "CPU", "Inference device not restored");
+      check(find(capture).textContent.trim() === "PNG snapshots", "Capture method not restored");
+    }
+    const region = () => find(".trophy-region input");
+    const restore = () => byName(".trophy-region button", "Use default region");
+    check(region().value === "36" && !restore(), "Unexpected default counter region");
+    region().focus();
+    fill(region(), "40");
+    region().blur();
+    await until(restore, "Cannot restore the trophy counter region");
+    restore().click();
+    await until(() => !restore() && region().value === "36", "Trophy counter region did not reset");
+    check(!(await api("init")).profile.includes("trophy_region"), "Custom region was persisted after reset");
     const advanced = byName("button", "Advanced performance");
     advanced.click();
     const game = '[aria-label="Game app"]';
     await until(() => find(game), "Game app setting is missing");
     check(find(game).textContent.trim() === "Brawl Stars", "Unexpected default package");
+    const toggle = label => byName(".device-settings .checkbox-label", label)?.querySelector('[role="checkbox"]');
+    const movement = () => toggle("Smooth movement");
+    const separate = () => toggle("Use a separate threshold for objectives");
+    const threshold = () => byName(".device-settings label", "Objective confidence")?.querySelector("input");
+    check(movement()?.getAttribute("aria-checked") === "true", "Smooth movement should be on by default");
+    movement().click();
+    await until(() => movement().getAttribute("aria-checked") === "false", "Cannot disable smooth movement");
+    movement().click();
+    await until(() => movement().getAttribute("aria-checked") === "true", "Cannot enable smooth movement");
+    check(separate() && !threshold(), "Objective threshold should inherit detection confidence");
+    separate().click();
+    await until(threshold, "Missing objective threshold");
+    check(threshold().value === byName(".device-settings label", "Detection confidence").querySelector("input").value,
+      "Objective threshold did not inherit the current confidence");
+    fill(threshold(), "0.53");
+    await until(() => threshold().value === "0.53", "Cannot change objective threshold");
+    separate().click();
+    await until(() => !threshold(), "Cannot restore shared confidence");
+    check(!(await api("init")).profile.includes("objective_confidence"), "Objective threshold still saved");
     await choose(game, "Brawl Stars (BSD)");
     await choose(game, "Brawl Stars");
     advanced.click();
@@ -98,7 +181,77 @@ async (session) => {
     fill(field(), size);
     await until(() => field().value === size, "File name was not accepted");
     field().form.requestSubmit();
-    await until(() => !find(".file-footer"), "Profile export failed");
+    await until(() => !find(".file-footer") && exportButton()?.disabled === false, "Profile export did not finish");
+  };
+  const checkLanguages = async (api, firstRun) => {
+    const trigger = () => find(".language-setting button");
+    const search = () => find(".language-search input");
+    const open = async () => {
+      await until(() => trigger()?.disabled === false, "Language picker stayed disabled");
+      trigger().click();
+      await until(search, "Language picker did not open");
+      await until(() => document.activeElement === search(), "Language search did not get focus");
+      check(search().value === "", "Previous language search still present");
+      const box = find(".language-popup").getBoundingClientRect();
+      check(box.top >= -1 && box.bottom <= innerHeight + 1, "Language picker outside window");
+      const flags = [...document.querySelectorAll(".language-item .language-flag")];
+      check(flags.length === document.querySelectorAll(".language-item").length && flags.length > 1, "Missing language flags");
+      await Promise.all(flags.map(flag => flag.decode()));
+    };
+    const change = async (query, label, code) => {
+      await open();
+      fill(search(), query);
+      const choice = () => find(".language-item > span");
+      await until(() => choice()?.textContent === label, "Missing language " + label);
+      if (code === "fr") {
+        await until(() => choice()?.parentElement.hasAttribute("data-highlighted"), "First language not highlighted");
+        search().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+      } else {
+        choice().click();
+      }
+      await until(() => !search() && !trigger().disabled, "Language menu still open");
+      if (code) await until(() => document.documentElement.lang === code, "Language not applied: " + code);
+      check(find(".language-setting .language-flag").src.endsWith("/" + document.documentElement.lang + ".svg"), "Wrong flag");
+      check((await api("init")).language === code, "Language was not saved: " + code);
+    };
+    const initial = document.documentElement.lang;
+    if (firstRun) await change("english", "English", "en");
+    const name = find("#display-name");
+    fill(name, "Unsaved");
+    await open();
+    fill(search(), "zzzzzz");
+    await until(() => find(".language-empty")?.textContent === "No languages found.", "Missing empty result");
+    search().dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    await until(() => !search(), "Cannot dismiss language picker");
+    await change("francais", "Français", "fr");
+    check(find("#language-label").textContent === "Langue", "Settings stayed in English");
+    check(find("#display-name").value === "Unsaved", "Language change discarded a draft");
+    await change("auto", "Langue du système", "");
+    if (firstRun) check(document.documentElement.lang === initial, "System language not restored");
+    await change("english", "English", "en");
+    fill(name, "Alex");
+    if (firstRun) {
+      const palette = () => document.documentElement.dataset.palette;
+      const confirm = () => byName(".confirm-dialog button", "Reset settings");
+      const reset = () => byName(".settings-page header button", "Reset settings").click();
+      find('.theme-choice[data-theme="ember"] input').click();
+      await until(() => palette() === "ember", "Test theme not selected");
+      reset();
+      await until(() => confirm() && document.activeElement === byName(".confirm-dialog button", "Cancel"), "Reset did not focus Cancel");
+      checkDialog("p");
+      document.activeElement.click();
+      await until(() => !confirm(), "Could not cancel reset");
+      check((await api("init")).theme === "ember", "Cancel reset the theme");
+      reset();
+      await until(confirm, "Cannot reopen reset confirmation");
+      confirm().click();
+      await until(() => !find(".confirm-dialog") && palette() === "dark" && !trigger()?.disabled, "Settings did not reset");
+      const defaults = await api("init");
+      check(defaults.theme === "dark" && defaults.sidebarDancer && !defaults.language, "Default preferences not saved");
+      check(defaults.displayName === "Alex" && find("#display-name").value === "Alex", "Reset removed the display name");
+      check(document.documentElement.lang === initial, "Reset did not restore the system language");
+      await change("english", "English", "en");
+    }
   };
   const checkSession = async (navigate, api) => {
     await navigate("Debug");
@@ -111,10 +264,14 @@ async (session) => {
     benchmark().click();
     await until(() => find(".benchmark-result") || find(".device-benchmark [role=alert]"), "Device benchmark timed out", 35000);
     check(find(".benchmark-result")?.textContent.includes("CPU"), find(".device-benchmark")?.textContent);
+    checkDialog(".benchmark-result");
     const times = Array.from(find(".benchmark-result").querySelectorAll("dt"));
     const metric = name => times.find(el => el.textContent === name)?.nextElementSibling?.textContent;
     check(/^\d+(\.\d+)? ms$/.test(metric("ADB round trip")), "Missing ADB timing");
     check(metric("Game window") === "In focus", "Missing game visibility");
+    check(metric("Longest capture gap"), "Missing capture gap");
+    const overBudget = times.find(el => el.textContent.startsWith("Inferences over "));
+    check(/^\d+ \/ \d+$/.test(overBudget?.nextElementSibling?.textContent), "Missing inference count");
     find('.device-benchmark [aria-label="Close dialog"]').click();
     await until(() => !find(".device-benchmark"), "Benchmark did not close");
     await navigate("Dashboard");
@@ -155,6 +312,11 @@ async (session) => {
     await navigate("History");
     const count = (n) => find(".history-count")?.textContent === n + " matches";
     await until(() => count(156), "Match count not restored");
+    find(".history-match-result button").click();
+    await until(() => find(".pyla-match-facts"), "Missing match details");
+    checkDialog(".pyla-match-facts");
+    find('.pyla-match-dialog [aria-label="Close dialog"]').click();
+    await until(() => !find(".pyla-match-dialog"), "Match details stuck");
     find('.history-pagination [aria-label="Next"]').click();
     await until(() => find(".history-pagination span")?.textContent.includes("Page 2"), "History paging");
     const field = find(".history-search input");
@@ -165,6 +327,7 @@ async (session) => {
     await until(() => count(156), "History filter not cleared");
     byName(".history-heading button", "Trophy history").click();
     await until(() => find(".chart-series")?.getAttribute("d"), "Trophy chart missing");
+    checkDialog(".trophy-toolbar");
     const chart = find(".trophy-chart");
     const inspect = (key) => chart.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
     inspect("Home");
@@ -185,6 +348,13 @@ async (session) => {
     const lines = () => [...document.querySelectorAll(".console-message")];
     await until(() => lines().length === 200, "Recent log page");
     check(lines().at(-1).textContent === "Event 206", "Latest event missing");
+    find('.console-session [aria-label="Session summary"]').click();
+    await until(() => find(".session-report dd")?.textContent === "206", "Summary missed the older page");
+    checkDialog(".session-report");
+    const metrics = find(".session-report .debug-timings");
+    check(metrics.firstElementChild.offsetTop === metrics.lastElementChild.offsetTop, "Summary metrics not aligned");
+    find('.session-summary [aria-label="Close dialog"]').click();
+    await until(() => !find(".session-summary"), "Session summary stuck");
     byName(".console-bar button", "Older").click();
     await until(() => lines().length === 6 && lines()[0].textContent === "Event 1", "Older log page");
     byName(".console-bar button", "Newer").click();
@@ -197,6 +367,8 @@ async (session) => {
     check(document.styleSheets.length > 0, "Stylesheet missing");
     const api = window.alyp.request;
     const init = await api("init");
+    check(Array.isArray(init.systemLanguages), "Missing system languages");
+    check(init.language === (init.displayName ? "en" : ""), "Language preference not restored");
     if (!init.displayName) {
       await until(() => document.querySelector(".welcome input"), "Welcome screen did not load");
       const input = document.getElementById("display-name");
@@ -209,6 +381,13 @@ async (session) => {
     const navigation = "#app-sidebar [data-slot=sidebar-menu-button]";
     const labels = Array.from(document.querySelectorAll(navigation));
     check(labels.length === 8, "Unexpected navigation");
+    if (!init.displayName) {
+      labels.at(-1).click();
+      await until(() => find(".settings-tabs button"), "Settings not accessible on first launch");
+      find(".settings-tabs button").click();
+      await until(() => find(".language-setting button"), "Missing language setting");
+      await checkLanguages(api, true);
+    }
     await Promise.all([...document.images].filter((img) => img.loading !== "lazy").map((img) => img.decode()));
     const navigate = async (label) => {
       const button = byName(navigation, label);
@@ -227,12 +406,12 @@ async (session) => {
       pages.push(await navigate(button.textContent.trim()));
     }
     if (init.displayName) {
-      check(!init.sidebarDancer && !find(".sidebar-art img"), "Sidebar preference not restored");
       check(init.theme === "ocean" && document.documentElement.dataset.palette === "ocean", "Theme not restored");
       check(init.profile?.includes("support"), "Playstyle not restored");
       await checkHistory(navigate);
     }
     await navigate("Brawlers");
+    if (!session) await checkEmptyQueue(navigate);
     for (const name of ["Rey", "Ruby", "Thunder Frogs"]) {
       const selector = '.brawler-catalog button[aria-label="Select ' + name + '"]';
       await until(() => find(selector), "Missing brawler " + name);
@@ -252,8 +431,16 @@ async (session) => {
     await until(() => byName(".style-row h2", "Sample"), "Imported playstyle missing");
     const bull = '[aria-label="Playstyle for Bull"]';
     await until(() => find(bull), "Saved roster missing");
+    const grid = find(".style-entries");
+    const columns = [...grid.children].filter(card => card.offsetTop === grid.firstElementChild.offsetTop).length;
+    check(grid.childElementCount % columns === 0, "Roster page ends mid-row");
+    for (const value of grid.querySelectorAll('[data-slot="select-value"]')) {
+      check(value.scrollWidth <= value.clientWidth + 1, "Playstyle clipped " + value.textContent);
+    }
     find('[aria-label="Next brawlers"]').click();
-    await until(() => find('[aria-label="Next brawlers"]').disabled, "Roster paging");
+    await until(() => !find(bull), "Roster paging");
+    find('[aria-label="Previous brawlers"]').click();
+    await until(() => find(bull), "Cannot return to the first brawler page");
     const search = find(".style-assignments input");
     fill(search, "rt");
     await until(() => find('[aria-label="Playstyle for R-T"]') && !find(bull), "Roster filter");
@@ -270,7 +457,7 @@ async (session) => {
     await until(() => find(".push-roster"), "Cached roster missing");
     const order = Array.from(document.querySelectorAll(".push-brawler"), (row) => row.textContent);
     check(order.join(",") === "Bull,Jessie", "Wrong trophy filter or order");
-    if (!init.displayName) byName(".push-preview button", "Replace current queue").click();
+    if (!session) byName(".push-preview button", "Replace current queue").click();
     await until(() => find(".push-status"), "Queue not restored");
     await navigate("Brawlers");
     const save = byName("button", "Save");
@@ -287,15 +474,14 @@ async (session) => {
     };
     await checkCalibration(navigate, api, session ? "wide" : init.displayName ? "compact" : "normal");
     await appearance();
-    // The export dialog can close before its task releases the busy state.
-    // Query the current control on every poll in case Appearance remounts.
-    const dancer = () => find(".personalization-card [role=checkbox]");
-    const ready = () => dancer() && !dancer().matches(':disabled, [data-disabled], [aria-disabled="true"]');
-    await until(ready, "Dancer option missing or disabled after export");
-    check(dancer().getAttribute("aria-checked") === String(init.sidebarDancer), "Dancer preference mismatch");
-    if (init.sidebarDancer) dancer().click();
-    await until(() => ready() && dancer().getAttribute("aria-checked") === "false" && !find(".sidebar-art img"), "Dancer not disabled");
-    check((await api("init")).sidebarDancer === false, "Dancer preference was not saved");
+    if (init.displayName) await checkLanguages(api, false);
+    const changelog = find(".sidebar-changelog details");
+    check(changelog && !changelog.open, "Changelog should start collapsed");
+    changelog.querySelector("summary").click();
+    await until(() => changelog.open && find(".sidebar-release li"), "Changelog did not open");
+    check(find(".sidebar-release li").textContent.includes("trophy"), "Changelog is missing release notes");
+    changelog.querySelector("summary").click();
+    await until(() => !changelog.open, "Changelog did not close");
     const options = [...document.querySelectorAll(".theme-choice")].map((item) => item.dataset.theme);
     check(options.length === 9, "Unexpected theme count");
     for (const theme of options.filter((item) => item !== "ocean").concat("ocean")) {

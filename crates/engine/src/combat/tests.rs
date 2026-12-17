@@ -2,6 +2,7 @@ use super::*;
 use crate::{
     frame::Frame,
     settings::{Entry, Settings},
+    strategy::Mode,
 };
 use std::cell::Cell;
 
@@ -14,8 +15,7 @@ fn tick<'a>(frame: &'a Frame, settings: &'a Settings, entry: &'a Entry) -> Tick<
         settings,
         now: 1.,
         captured_at: 1.,
-        showdown: false,
-        ball: false,
+        mode: Mode::Auto,
     }
 }
 
@@ -149,7 +149,9 @@ fn a_pass_never_charges_and_boxes_do_not_spend_abilities() -> Result<()> {
             ..Default::default()
         };
         let mut t = tick(&frame, &settings, &entry);
-        t.ball = passing;
+        if passing {
+            t.mode = Mode::Ball;
+        }
         let d = Decision {
             holding_ball: passing,
             target_label: Some(target),

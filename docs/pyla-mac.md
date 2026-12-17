@@ -32,6 +32,8 @@ For offline inspection, Export logs produces newest-first JSON. The optional com
 python3 tools/analyze_session_log.py "$HOME/Downloads/session-events.json"
 ```
 
+With a trophy target, Alyp confirms the lobby count before starting another match. Enable both **Play again after a win** and **Keep trophy win streaks going until a loss** to defer the trophy check until the streak ends. The queue can pass the target during this streak.
+
 ## Build from main
 
 Use macOS 15 or newer, an Apple Silicon Mac, a native Terminal and Homebrew. If Xcode Command Line Tools are missing, run `xcode-select --install` and finish the installer first. Run the commands below in one shell. The first build needs internet access for dependencies, Android platform tools, ONNX Runtime, OCR and FFmpeg.

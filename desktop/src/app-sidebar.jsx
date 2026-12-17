@@ -2,18 +2,19 @@ import { useEffect, useState } from "react";
 import { Activity, ArrowUpRight, Bug, FileSliders, Gamepad2, History, Monitor, PanelLeft, Settings, Trophy } from "lucide-react";
 import { IconButton } from "../ui/IconButton";
 import { SidebarGroup, SidebarHeader, SidebarMenu, SidebarMenuItem, sidebarMenuButtonVariants } from "../ui/Sidebar";
+import { msg, t } from "./i18n";
 
 const pages = [
-  ["session", "Dashboard", Monitor],
-  ["profile", "Brawlers", FileSliders],
-  ["playstyles", "Playstyles", Gamepad2],
-  ["push", "Push all to", Trophy],
-  ["history", "History", History],
-  ["logs", "Logs", Activity],
-  ["debug", "Debug", Bug],
+  ["session", msg("Dashboard"), Monitor],
+  ["profile", msg("Brawlers"), FileSliders],
+  ["playstyles", msg("Playstyles"), Gamepad2],
+  ["push", msg("Push all to"), Trophy],
+  ["history", msg("History"), History],
+  ["logs", msg("Logs"), Activity],
+  ["debug", msg("Debug"), Bug],
 ];
 
-export function AppSidebar({ page, navigate, toggle, showDancer, background, onError }) {
+export function AppSidebar({ page, navigate, toggle, background, onError }) {
   const [release, setRelease] = useState(null);
   useEffect(() => {
     if (background) return;
@@ -45,7 +46,7 @@ export function AppSidebar({ page, navigate, toggle, showDancer, background, onE
         onClick={() => navigate(key)}
       >
         <Icon aria-hidden="true" />
-        <span>{label}</span>
+        <span>{t(label)}</span>
       </button>
     );
   }
@@ -53,30 +54,43 @@ export function AppSidebar({ page, navigate, toggle, showDancer, background, onE
     <aside id="app-sidebar" data-app-sidebar>
       <SidebarHeader>
         <div className="brandbar">
-          <IconButton icon={PanelLeft} label="Hide sidebar" {...toggle} />
+          <IconButton icon={PanelLeft} label={t("Hide sidebar")} {...toggle} />
           <img src="brand.png" alt="" width="23" height="23" />
           <b>Alyp</b>
         </div>
       </SidebarHeader>
-      <SidebarGroup aria-label="Workspace">
+      <SidebarGroup aria-label={t("Workspace")}>
         <SidebarMenu>
           {pages.map(([key, label, Icon]) => (
             <SidebarMenuItem key={key}>{link(key, label, Icon)}</SidebarMenuItem>
           ))}
         </SidebarMenu>
       </SidebarGroup>
-      <div className="sidebar-art" aria-hidden="true">
-        {showDancer && <img src="shigure-ui-dance.gif" alt="" width="200" height="155" draggable={false} />}
+      <div className="sidebar-changelog">
+        <details>
+          <summary>{t("Changelog")}</summary>
+          <section className="sidebar-release">
+            <h2>1.1.5</h2>
+            <ul>
+              <li>More reliable trophy reads and queue stopping.</li>
+              <li>Smoother steering, target tracking, and Showdown support.</li>
+              <li>Gadget aiming, hazard routing, and Brawl Ball improvements.</li>
+              <li>Localizations and fixes for clipped controls and Debug preview.</li>
+            </ul>
+          </section>
+        </details>
       </div>
       <div className="sidebar-settings">
-        {link("settings", "Settings", Settings)}
+        {link("settings", msg("Settings"), Settings)}
         {release && (
-          <button type="button" className="release-notice"
-            title={`Open Alyp ${release} on GitHub`}
-            aria-label={`Update available: open Alyp ${release} on GitHub`}
-            onClick={() => window.alyp.request("openRelease").catch(onError)}>
-            Update <ArrowUpRight size={13} aria-hidden="true" />
-          </button>
+          <div className="sidebar-update">
+            <button type="button" className="release-notice"
+              title={t("Open Alyp {version} on GitHub", { version: release })}
+              aria-label={t("Update available: open Alyp {version} on GitHub", { version: release })}
+              onClick={() => window.alyp.request("openRelease").catch(onError)}>
+              <span>{t("Update")}</span> <ArrowUpRight size={14} aria-hidden="true" />
+            </button>
+          </div>
         )}
       </div>
     </aside>

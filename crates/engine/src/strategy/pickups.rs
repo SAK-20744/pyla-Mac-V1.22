@@ -4,7 +4,7 @@ use std::sync::Arc;
 // Score only live pickup routes. The static planner stays available for
 // retreat, gas and combat, without stale enemy penalties on the next frame.
 pub(super) fn enabled(tick: &Tick) -> bool {
-    tick.showdown
+    tick.mode.showdown()
         && matches!(tick.entry.style.as_str(), "balanced" | "support")
         && matches!(
             tick.settings.game_mode.as_str(),

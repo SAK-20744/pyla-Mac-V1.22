@@ -2,6 +2,7 @@ import { Dialog as Primitive } from "@base-ui/react/dialog";
 import { XIcon } from "lucide-react";
 import type { ReactNode, RefObject } from "react";
 import { Button } from "./Button";
+import { t } from "../src/i18n";
 import { DIALOG_BACKDROP_CLASS, DIALOG_POPUP_CLASS } from "./dialog-styles";
 
 export function Dialog({
@@ -28,7 +29,7 @@ export function Dialog({
     >
       <Primitive.Portal>
         <Primitive.Backdrop className={DIALOG_BACKDROP_CLASS} data-slot="dialog-backdrop" />
-        <Primitive.Viewport className="fixed inset-0 z-50 grid place-items-center p-6 [-webkit-app-region:no-drag]">
+        <Primitive.Viewport className="fixed inset-0 z-50 flex items-center justify-center p-6 [-webkit-app-region:no-drag]">
           <Primitive.Popup
             className={
               DIALOG_POPUP_CLASS + " text-popover-foreground " + className
@@ -37,12 +38,12 @@ export function Dialog({
             initialFocus={initialFocus}
             finalFocus={finalFocus}
           >
-            <div className="file-heading">
+            <div className="dialog-heading">
               <Primitive.Title className="text-xl font-semibold">
                 {title}
               </Primitive.Title>
               <Primitive.Close
-                aria-label="Close dialog"
+                aria-label={t("Close dialog")}
                 render={<Button variant="ghost" size="icon" />}
               >
                 <XIcon />

@@ -15,6 +15,13 @@ pub(super) struct Picture {
     pub aim: Option<Point>,
 }
 
+impl Picture {
+    pub fn is_blank(&self) -> bool {
+        let dark = |y| self.frame.row(y).iter().all(|&channel| channel <= 16);
+        dark(self.frame.h / 2) && (0..self.frame.h).all(dark)
+    }
+}
+
 #[derive(Default)]
 struct Encoded {
     full: OnceCell<Arc<[u8]>>,

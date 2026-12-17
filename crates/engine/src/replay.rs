@@ -1,3 +1,5 @@
+mod summary;
+
 use crate::{
     combat::{Combat, SimulatedTouch, Touch},
     frame::{Frame, Resize},
@@ -10,8 +12,8 @@ use crate::{
     paths::Paths,
     recording::Recording,
     runtime::Runtime,
-    settings::{BRAWL_BALL, BRAWL_HOCKEY, GAME_MODES, Point, Settings, TRIO},
-    strategy::{Strategy, Tick},
+    settings::{GAME_MODES, Point, Settings, TRIO},
+    strategy::{Mode, Strategy, Tick},
     vision::Vision,
 };
 use anyhow::{Context, Result, ensure};
@@ -236,19 +238,7 @@ fn restore(menu: &mut Menu, event: &Value, restore_mode: bool) -> Result<()> {
     Ok(())
 }
 
-mod summary;
-
 pub fn run(
-    paths: &Paths,
-    path: &Path,
-    output: Option<&Path>,
-    profile: Option<&Path>,
-    stream: impl Write,
-) -> Result<usize> {
-    analyze(paths, path, output, profile, stream, false)
-}
-
-pub fn analyze(
     paths: &Paths,
     path: &Path,
     output: Option<&Path>,
@@ -316,6 +306,7 @@ pub fn analyze(
             menu.cancel_reward(&mut touch)?;
         }
         let intro = !still && battle && menu.wait_for_intro(&frame, captured, || captured)?;
+        let showdown = battle && menu.in_showdown(&labels);
         let tick = Tick {
             frame: &frame,
             objects: if intro { &[] } else { &labels },
@@ -324,8 +315,7 @@ pub fn analyze(
             settings: &settings,
             now,
             captured_at: captured,
-            showdown: battle && menu.in_showdown(&labels),
-            ball: matches!(menu.game_mode.as_str(), BRAWL_BALL | BRAWL_HOCKEY),
+            mode: Mode::resolve(&menu.game_mode, showdown, &labels),
         };
         let decision = strategy.decide_for_mode(&tick, &menu.game_mode)?;
         let mut complete = false;

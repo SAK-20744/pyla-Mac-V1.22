@@ -1,4 +1,4 @@
-use super::{Planner, Scene, Tick, navigation};
+use super::{Mode, Planner, Scene, Tick, navigation};
 use crate::{
     child::{Lines, companion},
     files, hud,
@@ -110,10 +110,10 @@ fn rectangles(terrain: &Terrain, ratio: f64, accept: impl Fn(u8) -> bool) -> Vec
 
 fn gas_counts(tick: &Tick, player: &Detection, threshold: f64, radius: f64) -> Value {
     let mut counts = [0usize; 4];
-    let mask = tick.terrain.filter(|m| {
-        !tick.ball && (tick.showdown || tick.settings.game_mode == "auto") && m.data.contains(&GAS)
-    });
-    if tick.showdown || mask.is_some() {
+    let mask = tick
+        .terrain
+        .filter(|m| tick.mode != Mode::Ball && m.data.contains(&GAS));
+    if tick.mode.showdown() || mask.is_some() {
         let frame = tick.frame;
         let (w, h) = mask.map_or((frame.w, frame.h), |m| (m.w, m.h));
         let scale = h as f64 / 1080.;
@@ -157,8 +157,6 @@ fn gas_counts(tick: &Tick, player: &Detection, threshold: f64, radius: f64) -> V
     json!({"up":counts[0],"down":counts[1],"left":counts[2],"right":counts[3]})
 }
 
-// Resolve only the selected brawler once when a script starts. The private
-// catalog is never copied into a profile, recording or worker context.
 fn local_speed(path: &Path, brawler: &str) -> Result<Option<u64>> {
     let bytes = files::read_limited(path, 1 << 20)?;
     let data: Value = serde_json::from_slice(&bytes).context("Invalid local brawler catalog")?;
@@ -275,7 +273,7 @@ impl Style {
             .and_then(|v| v["super_type"].as_str())
             .unwrap_or("damage");
         let mut info = json!({
-            "safe_range":(if entry.retreat_range==0.{entry.reach*0.45}else{entry.retreat_range})*1080.,
+            "safe_range":entry.safe_range()*1080.,
             "attack_range":entry.reach*1080.,"super_range":entry.super_reach*1080.,"hold_attack":entry.hold_seconds,
             "ignore_walls_for_attacks":entry.lob,"ignore_walls_for_supers":entry.super_lob,"super_type":kind
         });
@@ -294,8 +292,8 @@ impl Style {
         let mut context = json!({
             "style_options": options,
             "tile_units": tiles,
-            "ground": [scene.player.point[0]*width,scene.player.point[1]*1080.,senses.camera[0]*1080.,senses.camera[1]*1080.,tick.showdown],
-            "observations":{"mode":if tick.settings.game_mode=="auto" && tick.showdown{"showdown"}else{&tick.settings.game_mode},"shots":shots,"enemies":enemies,"health":senses.health,"delay":tick.settings.aim_delay_ms as f64/1000.,"range":entry.reach*1080.},
+            "ground": [scene.player.point[0]*width,scene.player.point[1]*1080.,senses.camera[0]*1080.,senses.camera[1]*1080.,tick.mode.showdown()],
+            "observations":{"mode":if tick.settings.game_mode=="auto" && tick.mode.showdown(){"showdown"}else{&tick.settings.game_mode},"shots":shots,"enemies":enemies,"health":senses.health,"delay":tick.settings.aim_delay_ms as f64/1000.,"range":entry.reach*1080.},
             "frame_received_at": tick.captured_at,
             "now": tick.now,
             "width": width,
@@ -303,11 +301,11 @@ impl Style {
             "brawlers_info": {(name): info},
             "player_data": bounds(scene.player),
         });
-        // Pyla uses a 1080-high screen. Objectives use ground keypoints,
-        // unlike the actor rectangles passed to the legacy helpers.
         for label in ["power_cube", "box", "teammate_indicator", "ball"] {
             let mut points = Vec::new();
-            if (label == "ball" && tick.ball) || (label != "ball" && tick.showdown) {
+            if (label == "ball" && tick.mode == Mode::Ball)
+                || (label != "ball" && tick.mode.showdown())
+            {
                 points.extend(
                     scene
                         .objects
@@ -490,8 +488,7 @@ mod tests {
             settings: &settings,
             now: 4.,
             captured_at: 4.,
-            showdown: true,
-            ball: false,
+            mode: Mode::Showdown,
         };
         let mut cloud = field.clone();
         for row in Arc::make_mut(&mut cloud.data).chunks_exact_mut(cloud.w) {

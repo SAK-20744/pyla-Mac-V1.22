@@ -79,7 +79,7 @@ mod tests {
     use crate::{
         frame::Frame,
         settings::Settings,
-        strategy::{Decision, Planner, Reduction, Route, Strategy, Tick},
+        strategy::{Decision, Mode, Planner, Reduction, Route, Strategy, Tick},
         vision::Detection,
     };
     use std::sync::Arc;
@@ -94,6 +94,17 @@ mod tests {
     }
 
     fn decide(map: &Terrain, pos: Cell, ball: bool, showdown: bool) -> Decision {
+        let mode = if ball {
+            Mode::Ball
+        } else if showdown {
+            Mode::Showdown
+        } else {
+            Mode::Auto
+        };
+        plan(&mut Strategy::default(), map, pos, mode, 1.)
+    }
+
+    fn plan(strategy: &mut Strategy, map: &Terrain, pos: Cell, mode: Mode, at: f64) -> Decision {
         let settings = Settings::default();
         let player = Detection {
             label: "player",
@@ -106,19 +117,33 @@ mod tests {
             point: [0.9, 0.5],
             ..player
         };
-        Strategy::default()
+        strategy
             .decide(&Tick {
                 frame: &Frame::bgr(640, 320, vec![0; 640 * 320 * 3]).unwrap(),
                 objects: &[player, cube],
                 terrain: Some(map),
                 settings: &settings,
                 entry: &settings.queue[0],
-                now: 1.,
-                captured_at: 1.,
-                ball,
-                showdown,
+                now: at,
+                captured_at: at,
+                mode,
             })
             .unwrap()
+    }
+
+    #[test]
+    fn gas_interrupts_a_stable_heading_on_the_first_frame() {
+        let mut strategy = Strategy::default();
+        let clear = terrain(|_, _| 0);
+        let edge = terrain(|x, _| if x >= 43 { GAS } else { 0 });
+        let step = |strategy: &mut Strategy, map: &Terrain, at| {
+            let frame = plan(strategy, map, [39, 20], Mode::TeamShowdown, at);
+            strategy.movement(frame.direction, at);
+            frame.direction.unwrap()[0]
+        };
+        assert!(step(&mut strategy, &clear, 1.) > 0.);
+        assert!(step(&mut strategy, &edge, 1.016) < 0.);
+        assert!(step(&mut strategy, &clear, 1.032) > 0.);
     }
 
     #[test]

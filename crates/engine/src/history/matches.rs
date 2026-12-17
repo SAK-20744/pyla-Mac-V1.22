@@ -1,6 +1,6 @@
-use super::{hash::digest, is_win, migrate};
+use super::{hash::digest, is_win, migrate, prestige::Prestige};
 use crate::settings::{ABILITIES, Entry, GAME_MODES, Settings, TRIO, brawler_key};
-use anyhow::{Context, Result, ensure};
+use anyhow::Result;
 use chrono::{SecondsFormat, Utc};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
@@ -8,6 +8,18 @@ use serde_json::{Value, json};
 use std::collections::VecDeque;
 use std::sync::Arc;
 use uuid::Uuid;
+
+pub(crate) const TROPHIES_PER_PRESTIGE: u64 = 1000;
+pub(super) const MAX_MATCH_CHANGE: u64 = 100;
+
+fn align_before(before: u64, after: u64) -> u64 {
+    let units = after % TROPHIES_PER_PRESTIGE;
+    if before < TROPHIES_PER_PRESTIGE && before.abs_diff(units) <= MAX_MATCH_CHANGE {
+        after - units + before
+    } else {
+        before
+    }
+}
 
 #[derive(Clone, Debug, Serialize)]
 pub struct Goal {
@@ -170,6 +182,21 @@ impl Checkpoint {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct PendingTrophies {
+    id: i64,
+    pub index: usize,
+    before: u64,
+    pub won: bool,
+    may_gain: bool,
+}
+
+impl PendingTrophies {
+    pub fn unchanged(self, count: u64) -> bool {
+        align_before(self.before, count) == count
+    }
+}
+
 pub struct Matches {
     pub settings: Arc<Settings>,
     db: Connection,
@@ -180,11 +207,12 @@ pub struct Matches {
     pub start: Option<f64>,
     pub brawler: String,
     pub match_mode: Option<String>,
-    pub trophies: Option<i64>,
+    pub trophies: Option<u64>,
     pub trophy_recorded: bool,
-    lobby_trophies: Option<(String, i64)>,
-    before: Option<i64>,
-    pub pending_trophies: Option<(i64, String)>,
+    lobby_trophies: Option<(String, u64)>,
+    before: Option<u64>,
+    pub(crate) pending_trophies: Option<PendingTrophies>,
+    pub(crate) prestige: Prestige,
     pub goals: Arc<VecDeque<Goal>>,
     pub(crate) on_goal: Option<fn(&Goal)>,
 }
@@ -202,6 +230,7 @@ impl Matches {
         } else {
             (None, Progress::default())
         };
+        let prestige = Prestige::from_history(&db, &settings.player_tag)?;
         Ok(Self {
             settings,
             db,
@@ -217,6 +246,7 @@ impl Matches {
             lobby_trophies: None,
             before: None,
             pending_trophies: None,
+            prestige,
             goals: Arc::default(),
             on_goal: None,
         })
@@ -246,7 +276,7 @@ impl Matches {
         self.before = self
             .lobby_trophies
             .take()
-            .filter(|(k, _)| *k == brawler_key(name))
+            .filter(|(key, _)| key.is_empty() || *key == brawler_key(name))
             .map(|(_, n)| n);
         self.pending_trophies = None;
     }
@@ -261,47 +291,65 @@ impl Matches {
         self.pending_trophies = None;
     }
 
-    pub fn record_trophies(&mut self, n: i64, check_goal: bool) -> Result<bool> {
-        ensure!(n >= 0, "Invalid trophy count");
-        if self.complete() {
-            return Ok(true);
+    pub(crate) fn trophy_total(&self, count: u64) -> Option<u64> {
+        let pending = self.pending_trophies;
+        let Some(before) = pending.map(|p| p.before).or(self.trophies) else {
+            return Some(self.prestige.total(&self.entry().brawler, count));
+        };
+        let mut total = count;
+        if count < TROPHIES_PER_PRESTIGE {
+            total += before - before % TROPHIES_PER_PRESTIGE;
+            if pending.is_some_and(|p| p.may_gain)
+                && total < before
+                && (total + TROPHIES_PER_PRESTIGE).abs_diff(before) <= MAX_MATCH_CHANGE
+            {
+                total += TROPHIES_PER_PRESTIGE;
+            }
         }
-        let target = self.entry().trophies;
-        if check_goal && target > 0 && n as u64 >= target {
-            let tx = self.db.unchecked_transaction()?;
-            let goal = self.write_goal(&tx, "trophies", target)?;
-            tx.commit()?;
-            return Ok(self.advance(goal));
+        let before = align_before(before, total);
+        if total.abs_diff(before) > MAX_MATCH_CHANGE
+            || pending.is_some_and(|p| p.won && total < before)
+        {
+            return None;
         }
-        if self.trophy_recorded && self.trophies == Some(n) {
-            return Ok(false);
-        }
-        self.trophies = Some(n);
-        self.trophy_recorded = true;
-        if !self.entry().brawler.is_empty() {
-            self.lobby_trophies = Some((brawler_key(&self.entry().brawler), n));
-        }
-        Ok(false)
+        Some(total)
     }
 
-    pub fn confirm_trophies(&mut self, value: i64) -> Result<()> {
-        ensure!(value >= 0, "Invalid trophy count");
-        let (id, name) = self
-            .pending_trophies
-            .as_ref()
-            .context("No match to update")?;
-        self.db.execute(
-            "UPDATE match_trophies SET trophies_after=? WHERE match_id=?",
-            params![value, id],
-        )?;
-        let key = brawler_key(name);
-        if !self.complete() && brawler_key(&self.entry().brawler) == key {
-            self.trophies = Some(value);
-            self.trophy_recorded = true;
+    pub fn record_trophies(&mut self, count: u64) -> Result<bool> {
+        let pending = self.pending_trophies;
+        let current = !self.complete()
+            && pending.is_none_or(|p| p.index == self.progress.index && self.playing_requested());
+        let target = self.entry().trophies;
+        let reached = current && target > 0 && count >= target;
+        let mut goal = None;
+        if pending.is_some() || reached {
+            let tx = self.db.unchecked_transaction()?;
+            if let Some(p) = pending {
+                let before = align_before(p.before, count);
+                tx.execute(
+                    "UPDATE match_trophies SET trophies_before=?, trophies_after=? WHERE match_id=?",
+                    [i64::try_from(before)?, i64::try_from(count)?, p.id],
+                )?;
+            }
+            if reached {
+                goal = Some(self.write_goal(&tx, "trophies", target)?);
+            }
+            tx.commit()?;
+            self.pending_trophies = None;
         }
-        self.lobby_trophies = Some((key, value));
-        self.pending_trophies = None;
-        Ok(())
+        if current && (!self.trophy_recorded || self.trophies != Some(count)) {
+            let key = brawler_key(&self.entry().brawler);
+            self.prestige.remember(&key, count);
+            self.trophies = Some(count);
+            self.trophy_recorded = true;
+            self.lobby_trophies = Some((key, count));
+        } else if pending.is_some() && !current {
+            self.prestige.remember(&self.brawler, count);
+        }
+        if let Some(goal) = goal {
+            return Ok(self.advance(goal));
+        }
+        Ok(self.complete())
     }
 
     pub fn finish(&mut self, outcome: &str, now: f64, mode: &str) -> Result<bool> {
@@ -338,12 +386,13 @@ impl Matches {
         if let Some(score) = self.before {
             tx.execute(
                 "INSERT INTO match_trophies(match_id,trophies_before) VALUES(?,?)",
-                [id, score],
+                [id, i64::try_from(score)?],
             )?;
         }
+        let won = is_win(outcome);
         if self.playing_requested() {
             p.count += 1;
-            p.wins += u64::from(is_win(outcome));
+            p.wins += u64::from(won);
             let e = self.entry();
             if e.wins > 0 && p.wins >= e.wins {
                 goal = Some(self.write_goal(&tx, "wins", e.wins)?);
@@ -355,9 +404,13 @@ impl Matches {
         }
         tx.commit()?;
         self.start = None;
-        if self.before.take().is_some() {
-            self.pending_trophies = Some((id, self.brawler.clone()));
-        }
+        self.pending_trophies = self.before.take().map(|before| PendingTrophies {
+            id,
+            index: self.progress.index,
+            before,
+            won,
+            may_gain: won || matches!(outcome, "unknown" | "rank-2" | "rank-3" | "rank-4"),
+        });
         if let Some(goal) = goal {
             return Ok(self.advance(goal));
         }
@@ -413,6 +466,7 @@ impl Matches {
         };
         self.trophies = None;
         self.trophy_recorded = false;
+        self.lobby_trophies = None;
         self.complete()
     }
 }
@@ -442,19 +496,19 @@ mod tests {
         );
         let new = || Matches::new(s.clone(), open(dir.path())?, Some("test".into()));
         let mut m = new()?;
-        m.record_trophies(707, true)?;
+        m.record_trophies(707)?;
         for i in 0..5 {
             m.battle(0., "COLT", "solo_showdown");
             assert!(!m.finish("win", 10., "auto")?);
             assert!(!m.finish("win", 10., "auto")?);
-            m.confirm_trophies(715 + i * 8)?;
+            m.record_trophies(715 + i * 8)?;
         }
         drop(m);
         let mut m = new()?;
         assert_eq!(m.progress.count, 5);
         assert_eq!(m.progress.index, 0);
-        assert!(!m.record_trophies(999, true)?);
-        assert!(!m.record_trophies(1000, true)?);
+        assert!(!m.record_trophies(999)?);
+        assert!(!m.record_trophies(1000)?);
         assert_eq!(m.entry().brawler, "BULL");
         assert_eq!(m.goals[0].target, 1000);
         let earlier = m.goals.clone();
@@ -468,6 +522,121 @@ mod tests {
         assert_eq!(new()?.progress, Progress::default());
         Ok(())
     }
+    #[test]
+    fn restart_recovers_only_the_same_players_confirmed_prestige() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let start = |tag: &str, name: &str| {
+            let profile = Settings::parse(&format!(
+                "player_tag='{tag}'\n[[queue]]\nbrawler='{name}'\ntrophies=1300"
+            ))?;
+            Matches::new(Arc::new(profile), open(dir.path())?, Some("device".into()))
+        };
+        let mut m = start("PPP", "Bull")?;
+        m.record_trophies(996)?;
+        m.battle(1., "Bull", "auto");
+        m.finish("win", 35., "auto")?;
+        m.record_trophies(1006)?;
+        drop(m);
+        assert_eq!(start("PPP", "BULL")?.trophy_total(300), Some(1300));
+        for (tag, brawler) in [("PPP", "Colt"), ("QQQ", "Bull"), ("", "Bull")] {
+            assert_eq!(start(tag, brawler)?.trophy_total(300), Some(300));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn goal_and_post_match_total_are_saved_together() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let settings = Arc::new(Settings::parse(
+            "resume_queue=true\n[[queue]]\nbrawler='Bull'\ntrophies=1300\n[[queue]]\nbrawler='Colt'\ntrophies=1300",
+        )?);
+        let start = || Matches::new(settings.clone(), open(dir.path())?, Some("device".into()));
+        let mut m = start()?;
+        m.record_trophies(1297)?;
+        m.battle(1., "Bull", "auto");
+        m.finish("win", 35., "auto")?;
+        let total = m.trophy_total(307).unwrap();
+        assert_eq!(total, 1307);
+        m.db.execute_batch(
+            "CREATE TRIGGER broken BEFORE INSERT ON completed_goals BEGIN SELECT RAISE(FAIL,'busy');END",
+        )?;
+        let scores = |db: &Connection| {
+            db.query_row(
+                "SELECT trophies_before, trophies_after FROM match_trophies",
+                [],
+                |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Option<i64>>(1)?)),
+            )
+        };
+        assert!(m.record_trophies(total).is_err());
+        assert_eq!(scores(&m.db)?, (1297, None));
+        assert_eq!(m.progress.index, 0);
+        assert!(m.goals.is_empty());
+        m.db.execute_batch("DROP TRIGGER broken")?;
+        assert!(!m.record_trophies(total)?);
+        assert_eq!(scores(&m.db)?, (1297, Some(1307)));
+        assert_eq!(m.goals.len(), 1);
+        assert_eq!(m.goals[0].brawler, "Bull");
+        assert_eq!(m.entry().brawler, "Colt");
+        assert_eq!(m.trophy_total(307), Some(307));
+        drop(m);
+        assert_eq!(start()?.progress.index, 1);
+        Ok(())
+    }
+
+    #[test]
+    fn a_full_counter_repairs_a_missing_prefix_without_a_thousand_trophy_gain() -> Result<()> {
+        let mut m = Matches::replay(Arc::new(Settings::parse(
+            "[[queue]]\nbrawler='Bull'\ntrophies=1300",
+        )?))?;
+        m.record_trophies(290)?;
+        m.battle(1., "Bull", "auto");
+        m.finish("win", 35., "auto")?;
+        assert_eq!(m.trophy_total(1300), Some(1300));
+        assert!(m.record_trophies(1300)?);
+        let delta: i64 = m.db.query_row(
+            "SELECT trophies_after - trophies_before FROM match_trophies",
+            [],
+            |row| row.get(0),
+        )?;
+        assert_eq!(delta, 10);
+        assert_eq!(align_before(995, 1005), 995);
+        Ok(())
+    }
+
+    #[test]
+    fn a_loss_or_draw_cannot_turn_a_partial_read_into_a_prestige() -> Result<()> {
+        for outcome in ["loss", "draw", "rank-10", "trio-rank-4"] {
+            let mut m = Matches::replay(Arc::new(Settings::parse(
+                "[[queue]]\nbrawler='Bull'\ntrophies=1000",
+            )?))?;
+            m.record_trophies(996)?;
+            m.battle(1., "Bull", "auto");
+            m.finish(outcome, 35., "auto")?;
+            assert_eq!(m.trophy_total(6), None, "{outcome}");
+            assert_eq!(m.trophy_total(986), Some(986));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn confirmed_scores_survive_prestige_rollover_but_not_impossible_drops() -> Result<()> {
+        let mut m = Matches::replay(Arc::new(Settings::parse(
+            "[[queue]]\nbrawler='Bull'\ntrophies=2300",
+        )?))?;
+        for (before, shown, total) in [(996, 6, 1006), (1996, 6, 2006), (2290, 300, 2300)] {
+            m.record_trophies(before)?;
+            m.battle(1., "Bull", "auto");
+            m.finish("win", 35., "auto")?;
+            assert_eq!(m.trophy_total(shown), Some(total));
+            assert_eq!(m.trophy_total(total), Some(total));
+            assert_eq!(m.trophy_total(520), None);
+            assert_eq!(m.trophy_total(before - 5), None);
+            m.record_trophies(total)?;
+        }
+        assert!(m.complete());
+        Ok(())
+    }
+
     #[test]
     fn wrong_brawler_and_failed_writes_do_not_advance_the_queue() -> Result<()> {
         let mut m = Matches::replay(Arc::new(Settings::parse(

@@ -1,16 +1,27 @@
 use super::{
+    counter,
     model::Engine,
     words::{self, Word},
 };
 use crate::{
     frame::{Frame, Rect, WeakFrame},
     runtime::{Provider, Runtime, cpu_count},
-    settings::Region,
+    settings::{Region, TROPHY_REGION},
 };
 use anyhow::Result;
-use std::sync::Arc;
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 type Signature = (usize, usize, u128);
+
+struct CounterRead {
+    region: Region,
+    signature: Signature,
+    value: Option<u64>,
+    at: Instant,
+}
 
 pub struct Reader {
     runtime: Runtime,
@@ -21,7 +32,7 @@ pub struct Reader {
     previous: Option<WeakFrame>,
     signature: Option<Signature>,
     words: Arc<[Word]>,
-    counter: Option<(Region, Signature, Option<u64>)>,
+    counter: Option<CounterRead>,
 }
 
 impl Reader {
@@ -79,6 +90,7 @@ impl Reader {
 
     pub fn suspend(&mut self, low_memory: bool) {
         self.previous = None;
+        self.counter = None;
         if low_memory {
             self.engine = None;
         } else if let Some(eng) = self.engine.as_mut() {
@@ -144,12 +156,40 @@ impl Reader {
         let ch = ((region[3] * h).ceil() as usize).saturating_sub(y);
         let patch = image.view(Rect { x, y, w: cw, h: ch });
         let signature = (image.w, image.h, patch.digest());
-        if let Some((r, s, value)) = self.counter
-            && r == region
-            && s == signature
+        if let Some(cached) = &self.counter
+            && cached.region == region
+            && cached.signature == signature
+            && (cached.value.is_some() || cached.at.elapsed() < Duration::from_secs(2))
         {
-            return Ok(value);
+            return Ok(cached.value);
         }
+        let value = if region == TROPHY_REGION
+            && let Some(digits) = counter::digits(&patch)
+            && let Some(value) =
+                self.with_engine(false, |engine| counter::recognize(engine, &digits))?
+        {
+            Some(value)
+        } else {
+            self.zoomed_counter(image, region, &patch, x, y)?
+        };
+        self.counter = Some(CounterRead {
+            region,
+            signature,
+            value,
+            at: Instant::now(),
+        });
+        Ok(value)
+    }
+
+    fn zoomed_counter(
+        &mut self,
+        image: &Frame,
+        region: Region,
+        patch: &Frame,
+        x: usize,
+        y: usize,
+    ) -> Result<Option<u64>> {
+        let (w, h) = (image.w as f64, image.h as f64);
         let scale = (1440. / h).min(960. / patch.w as f64).min(3.);
         let zoom = |n: usize| ((n as f64 * scale).round_ties_even() as usize).max(1);
         let (zw, zh) = (zoom(patch.w), zoom(patch.h));
@@ -162,9 +202,11 @@ impl Reader {
             padded.w as f64 * dx,
             padded.h as f64 * dy,
         ];
-        let count = words::trophies(&self.recognize(&padded, area)?, region);
-        self.counter = Some((region, signature, count));
-        Ok(count)
+        Ok(counter::from_words(
+            image,
+            &self.recognize(&padded, area)?,
+            region,
+        ))
     }
 }
 
@@ -172,6 +214,23 @@ impl Reader {
 mod tests {
     use super::*;
     use crate::test_support;
+
+    #[test]
+    #[ignore = "requires cargo xtask prepare"]
+    fn identical_frames_retry_an_unreadable_counter() -> Result<()> {
+        let mut reader = Reader::new(test_support::runtime()?, 1);
+        let blank = Frame::bgr(640, 360, vec![0; 640 * 360 * 3])?;
+        assert_eq!(reader.trophies(&blank, TROPHY_REGION)?, None);
+        let first = reader.counter.as_ref().unwrap().at;
+        assert_eq!(reader.trophies(&blank, TROPHY_REGION)?, None);
+        assert_eq!(reader.counter.as_ref().unwrap().at, first);
+        reader.counter.as_mut().unwrap().at -= Duration::from_secs(3);
+        assert_eq!(reader.trophies(&blank, TROPHY_REGION)?, None);
+        assert!(reader.counter.as_ref().unwrap().at > first);
+        reader.suspend(false);
+        assert!(reader.counter.is_none());
+        Ok(())
+    }
 
     #[test]
     #[ignore = "requires cargo xtask prepare"]

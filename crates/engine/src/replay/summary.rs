@@ -2,7 +2,6 @@ use crate::vision::Detection;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
-/// Store one duration per frame, never video pixels, trace data or actions.
 #[derive(Default)]
 pub struct Summary {
     times: Vec<f64>,
@@ -33,7 +32,6 @@ impl Summary {
     }
 
     pub(super) fn finish(mut self, fps: u32) -> Value {
-        // Called only after a successful, non-empty replay.
         let n = self.times.len();
         let first = self.times[0];
         self.times.sort_unstable_by(f64::total_cmp);

@@ -1,26 +1,28 @@
 ﻿import React, { useEffect, useLayoutEffect, useState } from "react";
-import { ArrowDownToLine, ChevronLeft, ChevronRight, CircleAlert, Download, FolderOpen, ListFilter, Monitor, RefreshCw } from "lucide-react";
+import { ArrowDownToLine, ChartColumn, ChevronLeft, ChevronRight, CircleAlert, Download, FolderOpen, ListFilter, Monitor, RefreshCw } from "lucide-react";
 import { Button } from "../ui/Button";
+import { Dialog } from "../ui/Dialog";
 import { IconButton } from "../ui/IconButton";
 import { SearchField } from "../ui/SearchField";
 import { Dropdown } from "./dropdown";
 import { PanelState } from "./panel-state";
 import { errorMessage } from "./error-message";
+import { dateFormat, formatNumber, language, runtimeText, t } from "./i18n";
 
-const sessionDate = new Intl.DateTimeFormat("en-GB", {
+const sessionDate = stamp => dateFormat({
   day: "numeric",
   month: "short",
   year: "numeric",
   hour: "2-digit",
   minute: "2-digit",
   second: "2-digit",
-});
-const eventTime = new Intl.DateTimeFormat("en-GB", {
+}).format(stamp);
+const eventTime = stamp => dateFormat({
   hour: "2-digit",
   minute: "2-digit",
   second: "2-digit",
-  hour12: false,
-});
+  hourCycle: "h23",
+}).format(stamp);
 
 export function Logs({
   request,
@@ -37,15 +39,15 @@ export function Logs({
   const [shownSearch, setShownSearch] = useState("");
   const [level, setLevel] = useState("all");
   const [refresh, setRefresh] = useState(0);
-  const [showDiagnostics, setShowDiagnostics] = useState(false);
-  const [diagnostics, setDiagnostics] = useState(null);
   const [rows, setRows] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [summary, setSummary] = useState(null);
   const [follow, setFollow] = useState(true);
   const [pages, setPages] = useState([]);
   const [older, setOlder] = useState(null);
   const before = pages.at(-1) ?? null;
+  const locale = language();
   const live = active && follow && before === null;
   const loaded = React.useRef(null);
   const lastSearch = React.useRef("");
@@ -62,7 +64,7 @@ export function Logs({
     if (minimized) return;
     let current = true;
     let timer;
-    const query = JSON.stringify([search, level, before, showDiagnostics]);
+    const query = JSON.stringify([search, level, before, locale]);
     const cached = loaded.current?.query === query;
     const refreshing = cached && loaded.current.refresh !== refresh;
     if (cached && !follow && !refreshing) {
@@ -81,14 +83,12 @@ export function Logs({
           before,
           revision,
           include_id: true,
-          diagnostics: showDiagnostics,
         });
         if (current) {
           revision = result.revision;
           loaded.current = { query, revision, refresh };
           if (result.rows) {
             setRows(result.rows);
-            setDiagnostics(result.diagnostics ?? null);
             setShownSearch(search.trim());
             setOlder(result.older ?? null);
           }
@@ -116,7 +116,7 @@ export function Logs({
       current = false;
       clearTimeout(timer);
     };
-  }, [request, search, level, before, refresh, follow, live, minimized, showDiagnostics]);
+  }, [request, search, level, before, refresh, follow, live, minimized, locale]);
 
   useLayoutEffect(() => {
     if (loading) return;
@@ -153,41 +153,26 @@ export function Logs({
   return (
     <section className="page logs-page">
       <header className="logs-heading">
-        <h1>Logs</h1>
+        <h1>{t("Logs")}</h1>
         <div className="tools">
           <Button variant="ghost-muted" disabled={busy} onClick={openRecordings}>
-            <FolderOpen aria-hidden="true" /> Recordings folder
+            <FolderOpen aria-hidden="true" /> {t("Recordings folder")}
           </Button>
-          <Button variant="outline" aria-expanded={showDiagnostics}
-            onClick={() => setShowDiagnostics(value => !value)}>Session diagnostics</Button>
           {!emptyLog && <Button variant="outline" disabled={busy} onClick={exportLogs}>
-            <Download aria-hidden="true" /> Export logs
+            <Download aria-hidden="true" /> {t("Export logs")}
           </Button>}
         </div>
       </header>
-      {showDiagnostics && <section className="run-diagnostics" aria-label="Latest session">
-        <strong>Latest session · all retained events</strong>
-        {loading ? <p>Reading events…</p> : !diagnostics?.events ? <p>No session data available.</p> : <>
-          <p>{diagnostics.events} events · {diagnostics.completed_matches} result messages · {diagnostics.trophy_read_errors} trophy read errors · {diagnostics.busy_seconds} seconds with 4+ events</p>
-          {Object.keys(diagnostics.rank_results).length > 0 && <p>{Object.entries(diagnostics.rank_results).map(([rank, n]) => rank + " × " + n).join(" · ")}</p>}
-          <details>
-            <summary>Recognition and frequent transitions</summary>
-            <p>{Object.entries(diagnostics.recognition_statuses).map(([state,n]) => state + " × " + n).join(" · ")}</p>
-            {diagnostics.transitions.map(({from, to, count}, i) => <div key={i}>{from} → {to} × {count}</div>)}
-            <p>Repeated messages alone do not establish detection failures.</p>
-          </details>
-        </>}
-      </section>}
       <div className="console-filters">
         <SearchField
           inputRef={searchField}
-          label="Search events"
+          label={t("Search events")}
           value={search}
           maxLength={200}
           onChange={value => { setPages([]); setSearch(value); }}
         />
         <Dropdown
-          label="Level"
+          label={t("Level")}
           icon={ListFilter}
           value={level}
           onChange={(value) => {
@@ -195,45 +180,45 @@ export function Logs({
             setLevel(value);
           }}
           options={[
-            ["all", "All levels"],
-            ["info", "Info"],
-            ["error", "Errors"],
+            ["all", t("All levels")],
+            ["info", t("Info")],
+            ["error", t("Errors")],
           ]}
         />
-        <IconButton icon={RefreshCw} label="Refresh" disabled={loading}
+        <IconButton icon={RefreshCw} label={t("Refresh")} disabled={loading}
           onClick={() => setRefresh((value) => value + 1)} />
       </div>
       {error && rows.length > 0 && <p role="alert">{error}</p>}
       {recording && (
         <div className="log-recording" role="status">
           <strong>{recording.saved
-            ? "Diagnostic recording saved"
+            ? t("Diagnostic recording saved")
             : recording.error
-              ? "Recording failed. " + recording.error
+              ? t("Recording failed. {error}", { error: runtimeText(recording.error) })
               : recording.active
-                ? "Recording diagnostic trace"
-                : "Diagnostic recording stopped"}</strong>
-          <span>{(recording.bytes / 1024 / 1024).toFixed(1)} MB</span>
+                ? t("Recording diagnostic trace")
+                : t("Diagnostic recording stopped")}</strong>
+          <span>{t("{size} MB", { size: formatNumber(recording.bytes / 1024 / 1024, { minimumFractionDigits: 1, maximumFractionDigits: 1 }) })}</span>
           {recording.saved && recording.error && (
-            <p role="alert">{recording.error}</p>
+            <p role="alert">{runtimeText(recording.error)}</p>
           )}
           {recording.limit_reached && <p>{recording.limit_kind === "entries"
-            ? "Archive entry limit reached" : "Recording size limit reached"}</p>}
+            ? t("Archive entry limit reached") : t("Recording size limit reached")}</p>}
           {recording.saved && recording.frames_written === 0 && (
-            <p>No frames were saved for replay.</p>
+            <p>{t("No frames were saved for replay.")}</p>
           )}
-          {recording.dropped > 0 && <p>{recording.dropped} events skipped</p>}
+          {recording.dropped > 0 && <p>{t("{count} events skipped", { count: recording.dropped })}</p>}
           {recording.skipped_frames > 0 && (
-            <p>{recording.skipped_frames} sampled frames skipped</p>
+            <p>{t("{count} sampled frames skipped", { count: recording.skipped_frames })}</p>
           )}
         </div>
       )}
       {logError && (
-        <p role="alert">Some session events could not be saved. {logError}</p>
+        <p role="alert">{t("Some session events could not be saved. {error}", { error: runtimeText(logError) })}</p>
       )}
       {dropped > 0 && (
         <p role="status">
-          {dropped} {dropped === 1 ? "session event was" : "session events were"} not saved.
+          {t("{count} session events were not saved.", { count: dropped })}
         </p>
       )}
       <div className="log-console">
@@ -241,7 +226,7 @@ export function Logs({
           ref={consoleRef}
           className="console-viewport"
           role="region"
-          aria-label="Session output"
+          aria-label={t("Session output")}
           aria-busy={loading}
           tabIndex={0}
           onScroll={(event) => {
@@ -256,7 +241,7 @@ export function Logs({
           }}
         >
           {loading && !rows.length ? (
-            <PanelState loading>Loading events…</PanelState>
+            <PanelState loading>{t("Loading events…")}</PanelState>
           ) : error && !rows.length ? (
             <PanelState error>{error}</PanelState>
           ) : !rows.length ? (
@@ -271,21 +256,21 @@ export function Logs({
                       setLevel("all");
                     }}
                   >
-                    Clear filters
+                    {t("Clear filters")}
                   </Button>
                 )
               }
             >
               {hasFilters
-                ? "No events for these filters."
-                : "No session events recorded."}
+                ? t("No events for these filters.")
+                : t("No session events recorded.")}
             </PanelState>
           ) : (
-            <ConsoleSessions rows={rows} search={shownSearch} />
+            <ConsoleSessions rows={rows} search={shownSearch} onSummary={setSummary} />
           )}
         </div>
         <footer className="console-bar">
-          <h2>{live ? "Live events" : active ? "Paused view" : "Saved events"}</h2>
+          <h2>{live ? t("Live events") : active ? t("Paused view") : t("Saved events")}</h2>
           <div className="tools">
             {older !== null && (
               <Button
@@ -297,7 +282,7 @@ export function Logs({
                   "bottom",
                 )}
               >
-                <ChevronLeft aria-hidden="true" /> Older
+                <ChevronLeft aria-hidden="true" /> {t("Older")}
               </Button>
             )}
             {pages.length > 1 && (
@@ -307,7 +292,7 @@ export function Logs({
                 disabled={loading}
                 onClick={() => changePage(pages.slice(0, -1), "top")}
               >
-                Newer <ChevronRight aria-hidden="true" />
+                {t("Newer")} <ChevronRight aria-hidden="true" />
               </Button>
             )}
             {!emptyLog && <Button
@@ -319,16 +304,65 @@ export function Logs({
                 setFollow((value) => !value);
               }}
             >
-              <ArrowDownToLine aria-hidden="true" /> Follow latest
+              <ArrowDownToLine aria-hidden="true" /> {t("Follow latest")}
             </Button>}
           </div>
         </footer>
       </div>
+      {summary && (
+        <Dialog title={t("Session summary")} className="session-summary" finalFocus={consoleRef}
+          onClose={() => setSummary(null)}>
+          <SessionReport session={summary} request={request} />
+        </Dialog>
+      )}
     </section>
   );
 }
 
-const ConsoleSessions = React.memo(function ConsoleSessions({ rows, search }) {
+function SessionReport({ session, request }) {
+  const [report, setReport] = useState(null);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    let current = true;
+    request("events", { summary: session.run }).then(
+      result => { if (current) setReport(result); },
+      reason => { if (current) setError(errorMessage(reason)); },
+    );
+    return () => { current = false; };
+  }, [session.run, request]);
+
+  if (error) return <PanelState error>{error}</PanelState>;
+  if (!report) return <PanelState loading>{t("Loading events…")}</PanelState>;
+  if (!report.events) return <PanelState>{t("No session events recorded.")}</PanelState>;
+  return (
+    <div className="session-report">
+      <strong>{session.serial || t("Unknown device")}</strong>
+      <dl className="debug-timings">
+        <div><dt>{t("Saved events")}</dt><dd>{formatNumber(report.events)}</dd></div>
+        <div><dt>{t("Errors")}</dt><dd>{formatNumber(report.errors)}</dd></div>
+        <div><dt>{t("Trophy read errors")}</dt><dd>{formatNumber(report.trophy_errors)}</dd></div>
+      </dl>
+      {report.results.length > 0 && (
+        <section>
+          <h3>{t("Match results")}</h3>
+          <dl>{report.results.map(({ label, count }) => (
+            <div key={label}><dt>{label}</dt><dd>{formatNumber(count)}</dd></div>
+          ))}</dl>
+        </section>
+      )}
+      {report.transitions.length > 0 && (
+        <section>
+          <h3>{t("Repeated transitions")}</h3>
+          <dl>{report.transitions.map(({ from, to, count }) => (
+            <div key={from + to}><dt>{from} → {to}</dt><dd>{formatNumber(count)}</dd></div>
+          ))}</dl>
+        </section>
+      )}
+    </div>
+  );
+}
+
+const ConsoleSessions = React.memo(function ConsoleSessions({ rows, search, onSummary }) {
   const groups = React.useRef(null);
   useLayoutEffect(() => {
     const root = groups.current.parentElement;
@@ -367,10 +401,11 @@ const ConsoleSessions = React.memo(function ConsoleSessions({ rows, search }) {
       sessions.push({
         key,
         serial,
+        run,
         time,
         label: Number.isFinite(stamp)
-          ? sessionDate.format(stamp)
-          : "Unknown date",
+          ? sessionDate(stamp)
+          : t("Unknown date"),
         rows: [],
       });
     sessions.at(-1).rows.push({ row, stamp });
@@ -381,10 +416,16 @@ const ConsoleSessions = React.memo(function ConsoleSessions({ rows, search }) {
       {sessions.map((session, i) => (
         <section key={session.key + i} className="console-session">
           <header>
-            <span><Monitor size={14} aria-hidden="true" />{session.serial || "Unknown device"}</span>
-            <time dateTime={session.time} title="First event shown">
-              {session.label}
-            </time>
+            <span><Monitor size={14} aria-hidden="true" />{session.serial || t("Unknown device")}</span>
+            <div className="tools">
+              <time dateTime={session.time} title={t("First event shown")}>
+                {session.label}
+              </time>
+              {session.run && (
+                <IconButton icon={ChartColumn} label={t("Session summary")}
+                  onClick={() => onSummary({ run: session.run, serial: session.serial })} />
+              )}
+            </div>
           </header>
           <ol className="console-lines">
             {session.rows.map(
@@ -411,12 +452,12 @@ const ConsoleLine = React.memo(function ConsoleLine({
 }) {
   return (
     <li data-level={severity}>
-      <time dateTime={time} title={Number.isFinite(stamp) ? sessionDate.format(stamp) : undefined}>
-        {Number.isFinite(stamp) ? eventTime.format(stamp) : "Unknown"}
+      <time dateTime={time} title={Number.isFinite(stamp) ? sessionDate(stamp) : undefined}>
+        {Number.isFinite(stamp) ? eventTime(stamp) : t("Unknown")}
       </time>
       <span className="console-message">
         {severity === "error" && (
-          <CircleAlert className="log-error-icon" size={14} role="img" aria-label="Error" />
+          <CircleAlert className="log-error-icon" size={14} role="img" aria-label={t("Error")} />
         )}
         {highlight ? message.split(highlight).map((part, index) =>
           index % 2 ? <mark key={index}>{part}</mark> : part

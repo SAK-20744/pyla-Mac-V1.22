@@ -16,8 +16,8 @@ use crate::{
     paths::Paths,
     recording::Recorder,
     runtime::{Provider, Runtime, select_runtime},
-    settings::{BRAWL_BALL, BRAWL_HOCKEY, MENU_MAX_AGE},
-    strategy::{Strategy, Tick},
+    settings::MENU_MAX_AGE,
+    strategy::{Mode, Strategy, Tick},
     vision::Vision,
 };
 use anyhow::Result;
@@ -80,6 +80,9 @@ impl Game {
             Some(session.serial.clone()),
         )?;
         matches.on_goal = session.on_goal;
+        matches
+            .prestige
+            .load_roster(&paths.workspace, &settings.player_tag);
         let cuda = select_runtime(paths, settings, cancel)?;
         cancel.check()?;
         let runtime = Runtime::load(paths, false)?;
@@ -282,8 +285,7 @@ impl Game {
             settings,
             now: at,
             captured_at: stamp,
-            showdown: battle && menu.in_showdown(&objects),
-            ball: matches!(game_mode.as_str(), BRAWL_BALL | BRAWL_HOCKEY),
+            mode: Mode::resolve(&game_mode, battle && menu.in_showdown(&objects), &objects),
         };
         let decision_start = Instant::now();
         let decision = self.strategy.decide_for_mode(&tick, &game_mode)?;

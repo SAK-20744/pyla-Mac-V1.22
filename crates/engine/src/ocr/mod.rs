@@ -1,8 +1,10 @@
 mod boxes;
+mod counter;
 mod crop;
 mod model;
 mod reader;
 pub mod words;
+pub(crate) use counter::from_words as trophy_count;
 pub use reader::Reader;
 pub use words::Word;
 

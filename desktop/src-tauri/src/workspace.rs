@@ -18,6 +18,7 @@ fn accepted(key: &str, value: &str) -> bool {
         "displayName" => 48,
         "fileDirectory" => 32768,
         "theme" => 32,
+        "language" => return crate::language::supported(value),
         "sidebarDancer"
         | "discordGoalAlerts"
         | "discordFailureAlerts"
@@ -144,8 +145,8 @@ impl Workspace {
             ensure!(accepted(key, value), "Invalid workspace value for {key}");
         }
         for &(key, value) in values {
-            if force || self.seen.get(key).map(String::as_str) != Some(value) {
-                self.seen.insert(key.into(), value.into());
+            let current = self.pending.get(key).or_else(|| self.seen.get(key));
+            if force || current.map(String::as_str) != Some(value) {
                 self.pending.insert(key.into(), value.into());
             }
         }
@@ -155,6 +156,58 @@ impl Workspace {
     pub fn save(&mut self, values: &[(&str, &str)]) -> Result<()> {
         self.stage(values, true)?;
         self.flush()
+    }
+
+    pub fn reset_settings(&mut self, name: &str, profile: &str) -> Result<()> {
+        const KEYS: &[&str] = &[
+            "theme",
+            "language",
+            "sidebarDancer",
+            "discordGoalAlerts",
+            "discordFailureAlerts",
+            "discordReportMinutes",
+            "telegramGoalAlerts",
+            "telegramFailureAlerts",
+            "telegramReportMinutes",
+        ];
+        ensure!(
+            accepted("profile", profile) && accepted("name", name),
+            "Invalid profile."
+        );
+        let tx = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        for key in ["profile", "name"] {
+            let stored: Option<String> = tx
+                .query_row("SELECT value FROM workspace WHERE key=?", [key], |row| {
+                    row.get(0)
+                })
+                .optional()?;
+            ensure!(
+                stored.as_ref() == self.seen.get(key),
+                "The profile changed in another window. Reopen Alyp before resetting settings."
+            );
+        }
+        {
+            let mut delete = tx.prepare_cached("DELETE FROM workspace WHERE key=?")?;
+            for key in KEYS {
+                delete.execute([key])?;
+            }
+        }
+        tx.execute(
+            "INSERT OR REPLACE INTO workspace(key,value) VALUES ('profile',?),('name',?)",
+            [profile, name],
+        )?;
+        tx.commit()?;
+        for &key in KEYS {
+            self.seen.remove(key);
+            self.pending.remove(key);
+        }
+        for (key, value) in [("profile", profile), ("name", name)] {
+            self.seen.insert(key.into(), value.into());
+            self.pending.remove(key);
+        }
+        Ok(())
     }
 
     pub fn dirty(&self) -> bool {
@@ -198,7 +251,7 @@ impl Workspace {
             }
         }
         tx.commit()?;
-        self.pending.clear();
+        self.seen.extend(self.pending.drain());
         Ok(())
     }
 }
@@ -257,6 +310,53 @@ mod tests {
         b.stage(&[("profile", "latest")], false)?;
         b.flush()?;
         assert_eq!(a.text("profile")?, "latest");
+        Ok(())
+    }
+
+    #[test]
+    fn reset_is_atomic_and_never_replaces_a_newer_profile() -> Result<()> {
+        let dir = tempdir()?;
+        let mut a = Workspace::open(dir.path())?;
+        a.save(&[
+            ("profile", "threads=2"),
+            ("theme", "plum"),
+            ("telegramGoalAlerts", "1"),
+        ])?;
+        let mut b = Workspace::open(dir.path())?;
+        a.db.execute_batch("CREATE TRIGGER broken BEFORE INSERT ON workspace WHEN NEW.key='name' BEGIN SELECT RAISE(FAIL,'busy'); END")?;
+        assert!(a.reset_settings("Test", "").is_err());
+        assert!(!a.dirty());
+        assert_eq!(a.text("theme")?, "plum");
+        assert_eq!(a.text("telegramGoalAlerts")?, "1");
+        assert_eq!(b.text("profile")?, "threads=2");
+        a.db.execute_batch("DROP TRIGGER broken")?;
+        b.save(&[("profile", "threads=8")])?;
+        assert!(a.reset_settings("Test", "").is_err());
+        assert_eq!(a.text("profile")?, "threads=8");
+        assert_eq!(a.text("theme")?, "plum");
+        Ok(())
+    }
+
+    #[test]
+    fn pending_preferences_cannot_undo_a_reset() -> Result<()> {
+        let dir = tempdir()?;
+        let mut w = Workspace::open(dir.path())?;
+        w.stage(
+            &[
+                ("theme", "ember"),
+                ("discordReportMinutes", "30"),
+                ("profile", "threads=1"),
+                ("displayName", "Riley"),
+            ],
+            false,
+        )?;
+        w.reset_settings("Custom", "queue=[]")?;
+        w.flush()?;
+        let saved = Workspace::open(dir.path())?;
+        assert_eq!(saved.get("theme")?, None);
+        assert_eq!(saved.get("discordReportMinutes")?, None);
+        assert_eq!(saved.text("profile")?, "queue=[]");
+        assert_eq!(saved.text("displayName")?, "Riley");
         Ok(())
     }
 

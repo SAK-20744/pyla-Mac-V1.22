@@ -1,7 +1,7 @@
 use alyp_engine::{
     frame::Frame,
     settings::Settings,
-    strategy::{Strategy, Tick, super_target},
+    strategy::{Mode, Strategy, Tick, super_target},
     vision::{Detection, Terrain},
 };
 use serde_json::{Value, json};
@@ -103,7 +103,6 @@ fn reference_strategy() -> anyhow::Result<()> {
             })
             .collect();
         let settings = Settings {
-            // The reference vectors capture the original eight-way controller.
             smooth_movement: false,
             // These recordings predate dodge and its camera-compensated aim.
             projectile_dodge: false,
@@ -118,11 +117,15 @@ fn reference_strategy() -> anyhow::Result<()> {
             settings: &settings,
             now,
             captured_at: now - 0.01,
-            showdown: mode.ends_with("showdown"),
-            ball: mode == "brawl_ball",
+            mode: if mode.ends_with("showdown") {
+                Mode::Showdown
+            } else {
+                Mode::resolve(&mode, false, &objects)
+            },
         };
         let output = engine.decide(&tick)?;
         let continuous = smooth.decide(&Tick {
+            mode: Mode::resolve(&mode, false, &objects),
             settings: &Settings {
                 smooth_movement: true,
                 projectile_dodge: Settings::default().projectile_dodge,
@@ -203,8 +206,7 @@ fn spike_duo_profile_regroups_and_leads_crossing_targets() -> anyhow::Result<()>
             settings: s,
             now,
             captured_at: now,
-            showdown: true,
-            ball: false,
+            mode: Mode::TeamShowdown,
         })
     };
     let mut stock = Strategy::default();
@@ -290,8 +292,7 @@ impl Duo {
             settings: &self.settings,
             now,
             captured_at: now,
-            showdown: true,
-            ball: false,
+            mode: Mode::TeamShowdown,
         })?;
         self.strategy.movement(decision.direction, now);
         Ok(decision)
@@ -510,8 +511,7 @@ fn native_spike_super_drags_to_the_target_across_a_wall_in_landscape() -> anyhow
             settings: &duo.settings,
             now: 1.,
             captured_at: 1.,
-            showdown: true,
-            ball: false,
+            mode: Mode::TeamShowdown,
         };
         let decision = Strategy::default().decide(&tick)?;
         assert!(decision.aim.is_none());

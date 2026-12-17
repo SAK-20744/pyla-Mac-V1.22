@@ -1,20 +1,22 @@
+import { msg } from "./i18n/index.js";
+
 export const sessionLabels = new Map([
-  ["starting", "Starting"],
-  ["menu", "In menus"],
-  ["selection", "Selection confirmed"],
-  ["waiting-game", "Waiting for game"],
-  ["waiting-lobby", "Waiting for lobby"],
-  ["waiting-input", "Input suspended"],
-  ["waiting-player", "Locating player"],
-  ["match-intro", "Waiting for match to start"],
-  ["returning-lobby", "Returning to lobby"],
-  ["respawning", "Waiting to respawn"],
-  ["reconnecting", "Reconnecting"],
-  ["recovering-capture", "Restarting capture"],
-  ["playing", "Playing"],
-  ["paused", "Paused"],
-  ["stopping", "Stopping"],
-  ["complete", "Queue complete"],
+  ["starting", msg("Starting")],
+  ["menu", msg("In menus")],
+  ["selection", msg("Selection confirmed")],
+  ["waiting-game", msg("Waiting for game")],
+  ["waiting-lobby", msg("Waiting for lobby")],
+  ["waiting-input", msg("Input suspended")],
+  ["waiting-player", msg("Locating player")],
+  ["match-intro", msg("Waiting for match to start")],
+  ["returning-lobby", msg("Returning to lobby")],
+  ["respawning", msg("Waiting to respawn")],
+  ["reconnecting", msg("Reconnecting")],
+  ["recovering-capture", msg("Restarting capture")],
+  ["playing", msg("Playing")],
+  ["paused", msg("Paused")],
+  ["stopping", msg("Stopping")],
+  ["complete", msg("Queue complete")],
 ]);
 export const interruptionPhases = new Set([
   "waiting-game", "waiting-lobby", "waiting-input", "reconnecting", "recovering-capture",
@@ -43,7 +45,8 @@ export function createPreview() {
       if (!image && previous && !previous.active && !status.active &&
           previous.preview_cursor === cursor && previous.queue_revision === status.queue_revision &&
           previous.delivery === status.delivery && previous.state === status.state) return;
-      const replaceFrame = image || cursor === null;
+      const newSession = status.queue_revision && status.queue_revision !== previous?.queue_revision;
+      const replaceFrame = image || newSession || (cursor === null && !status.active);
       publish({
         status,
         image: replaceFrame ? image || null : snapshot.image,
@@ -51,6 +54,46 @@ export function createPreview() {
       });
     },
     clear: () => publish(emptyPreview),
+  };
+}
+
+async function decodeFrame(jpeg) {
+  const frame = new Image();
+  frame.src = "data:image/jpeg;base64," + jpeg;
+  await frame.decode();
+  return frame;
+}
+
+export function createFrameBuffer(present, decode = decodeFrame) {
+  let pending = null;
+  let shown = null;
+  let busy = false;
+  let closed = false;
+  return {
+    async push(jpeg) {
+      if (closed) return;
+      pending = jpeg;
+      if (busy) return;
+      busy = true;
+      try {
+        while (pending) {
+          const next = pending;
+          pending = null;
+          if (next === shown) continue;
+          const frame = await decode(next).catch(() => null);
+          if (!closed && frame && !(pending && pending === shown)) {
+            present(frame, next);
+            shown = next;
+          }
+        }
+      } finally {
+        busy = false;
+      }
+    },
+    close() {
+      closed = true;
+      pending = null;
+    },
   };
 }
 

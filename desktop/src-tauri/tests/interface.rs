@@ -2,7 +2,7 @@
 
 mod common;
 
-use anyhow::{Result, bail, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use std::process::Command;
 use std::time::Duration;
@@ -25,6 +25,8 @@ fn legacy_workspace(root: &Path) -> Result<()> {
     ];
     for name in [
         "Shelly", "Colt", "Nita", "Penny", "Piper", "Mortis", "Max", "Bibi", "Brock", "Bo", "R-T",
+        "Kit", "Leon", "Rosa", "Spike", "Tara", "Poco", "Pam", "Sandy", "Mandy", "Lou", "Surge",
+        "Willow", "Meg", "Pearl", "Rico", "Squeak", "Tick", "Otis", "Sam",
     ] {
         roster.push(json!({"name":name,"trophies":1250}));
     }
@@ -72,9 +74,13 @@ fn desktop_layout_and_preferences() -> Result<()> {
     alyp_engine::frame::Frame::bgr(640, 360, vec![96; 640 * 360 * 3])?
         .save(&root.join("screen.png"))?;
     legacy_workspace(root)?;
+    fs::write(root.join("offline"), [])?;
     for (i, size) in ["normal", "compact", "wide"].iter().enumerate() {
         if i == 1 {
             populate_history(root)?;
+        }
+        if *size == "wide" {
+            fs::remove_file(root.join("offline"))?;
         }
         let report = root.join("interface.json");
         let mut process = Command::new(env!("CARGO_BIN_EXE_Alyp"))
@@ -91,9 +97,13 @@ fn desktop_layout_and_preferences() -> Result<()> {
             let _ = process.wait();
             bail!("Timed out while testing the {size} layout");
         };
-        ensure!(status.success(), "Alyp exited with {status}");
-        let result: Value = serde_json::from_slice(&fs::read(report)?)?;
-        println!("{result}");
+        let output = fs::read_to_string(report)?;
+        ensure!(
+            status.success(),
+            "{size} layout exited with {status}: {output}"
+        );
+        let result: Value = serde_json::from_str(&output)
+            .with_context(|| format!("Missing or invalid report for the {size} layout"))?;
         ensure!(
             result["ok"] == true && result["restored"] == (i != 0),
             "{size} layout: {result}"

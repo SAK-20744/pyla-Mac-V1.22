@@ -426,6 +426,15 @@ mod tests {
     }
 
     #[test]
+    fn limits_script_execution_time() -> Result<()> {
+        let error = Program::new("for i in range(10000000): x = i + 1")?
+            .execute(&context(), |_| unreachable!())
+            .unwrap_err();
+        assert!(error.to_string().contains("TimeoutError"), "{error}");
+        Ok(())
+    }
+
+    #[test]
     fn rejects_bad_outputs() {
         for script in [
             "actions=['wrong']",

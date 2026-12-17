@@ -1,4 +1,4 @@
-use super::{motion::Body, norm, relative, unit};
+use super::{Tick, motion::Approach, norm, relative, unit};
 use crate::{
     settings::{Entry, Point},
     vision::{Detection, Terrain},
@@ -35,15 +35,7 @@ pub(super) fn intercept(offset: Point, velocity: Point, speed: f64, reach: f64) 
     if flight * speed > reach + 1e-9 {
         return None;
     }
-    Some(
-        Body {
-            position: offset,
-            velocity: [vx, vy],
-            radius: 0.,
-        }
-        .advance(flight)
-        .position,
-    )
+    Some([x + vx * flight, y + vy * flight])
 }
 
 pub(super) struct Scene<'a> {
@@ -61,6 +53,48 @@ pub(super) struct Targets<'a> {
     pub ally: Option<&'a Detection>,
     pub crate_pos: Option<Point>,
     pub ball_near: bool,
+}
+
+#[derive(Default)]
+pub(super) struct Tracker {
+    target: Option<(Point, f64)>,
+    approach: Option<Approach>,
+}
+
+impl Tracker {
+    pub fn select<'a>(&mut self, scene: &Scene<'a>, tick: &Tick, holding: bool) -> Targets<'a> {
+        let stamp = tick.captured_at;
+        let tracking = self.target.and_then(|(previous, at)| {
+            let dt = stamp - at;
+            (!holding
+                && (tick.settings.smooth_movement || tick.entry.projectile_speed > 0.)
+                && (0.01..=0.25).contains(&dt))
+            .then_some((previous, dt))
+        });
+        let mut targets = scene.select(tick, holding, tracking);
+        let enemy = targets.selected.filter(|o| o.label == "enemy");
+        self.target = enemy.map(|o| (o.point, stamp));
+        let last = self.approach.take();
+        if tick.team_support()
+            && let Some(enemy) = enemy
+            && !scene
+                .objects
+                .iter()
+                .any(|o| o.label == "enemy" && !std::ptr::eq(o, enemy))
+        {
+            let track = Approach::update(
+                last,
+                scene.offset(enemy.point),
+                stamp,
+                tick.entry.safe_range(),
+            );
+            if targets.threats.is_empty() && track.retreating {
+                targets.threats.push(enemy.point);
+            }
+            self.approach = Some(track);
+        }
+        targets
+    }
 }
 
 struct Candidate<'a> {
@@ -81,20 +115,10 @@ impl<'a> Scene<'a> {
         self.distance(p) < 0.065 && self.mask.clear(self.player.point, p, true)
     }
 
-    pub fn select(
-        &self,
-        entry: &Entry,
-        holding: bool,
-        tracking: Option<(Point, f64)>,
-    ) -> Targets<'a> {
+    fn select(&self, tick: &Tick, holding: bool, tracking: Option<(Point, f64)>) -> Targets<'a> {
         let origin = self.player.point;
-        let danger = if entry.retreat_range > 0. {
-            entry.retreat_range
-        } else if entry.style == "survive" {
-            entry.reach * 0.7
-        } else {
-            entry.reach * 0.45
-        };
+        let entry = tick.entry;
+        let danger = entry.safe_range();
         let (mut foe, mut ally, mut crate_pos) = (None, None, None);
         let mut visible = Vec::with_capacity(self.objects.len());
         let mut ball_near = false;
@@ -149,11 +173,17 @@ impl<'a> Scene<'a> {
                 });
             }
         }
-        visible.sort_by(|a, b| {
-            a.rank
-                .cmp(&b.rank)
-                .then_with(|| a.distance.total_cmp(&b.distance))
-        });
+        let lock = tracked
+            .filter(|(_, dt, _)| tick.settings.smooth_movement && displacement <= 0.01 + 0.7 * dt);
+        let priority = |candidate: &Candidate| {
+            if lock.is_some_and(|(o, _, _)| std::ptr::eq(o, candidate.actor)) {
+                candidate.distance - 0.02
+            } else {
+                candidate.distance
+            }
+        };
+        let nearest = |a: &Candidate, b: &Candidate| priority(a).total_cmp(&priority(b));
+        visible.sort_by(|a, b| a.rank.cmp(&b.rank).then_with(|| nearest(a, b)));
         let mut selected = None;
         let mut aim = None;
         if !holding {
@@ -162,6 +192,7 @@ impl<'a> Scene<'a> {
                 selected.get_or_insert(c.actor);
                 aim = if let Some((actor, interval, velocity)) = tracked
                     && first
+                    && entry.projectile_speed > 0.
                     && std::ptr::eq(actor, c.actor)
                     && displacement > 0.
                     && displacement <= 0.45 * interval
@@ -173,6 +204,7 @@ impl<'a> Scene<'a> {
                                 && (entry.lob || self.mask.clear(origin, p, false))
                         })
                         .and_then(unit)
+                        .or_else(|| tick.team_support().then(|| unit(c.offset)).flatten())
                 } else {
                     unit(c.offset)
                 };
@@ -183,7 +215,7 @@ impl<'a> Scene<'a> {
             }
         }
         visible.retain(|c| c.rank != 2 && c.distance < danger);
-        visible.sort_by(|a, b| a.distance.total_cmp(&b.distance));
+        visible.sort_by(nearest);
         Targets {
             selected,
             aim,

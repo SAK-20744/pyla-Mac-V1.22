@@ -7,7 +7,7 @@ use crate::{
     vault,
     workspace::{self, Workspace},
 };
-use alyp_engine::{Service, files, paths::Paths};
+use alyp_engine::{Service, files, i18n::Language, paths::Paths, settings::Settings};
 use anyhow::{Context, Result, bail, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use parking_lot::Mutex;
@@ -62,10 +62,11 @@ impl Host {
         report: impl Fn(String) + Send + 'static,
     ) -> Result<Arc<Self>> {
         let (save, rx) = mpsc::sync_channel(1);
-        let notifications = Arc::new(Notifications::default());
+        let service = Service::new(paths);
+        let notifications = Arc::new(Notifications::new(service.language.clone()));
         let alerts = notifications.clone();
         let host = Arc::new(Self {
-            service: Service::new(paths).with_goal_listener(move |goal| alerts.show_goal(goal)),
+            service: service.with_goal_listener(move |goal| alerts.show_goal(goal)),
             notifications,
             prefs: Mutex::default(),
             options,
@@ -165,6 +166,7 @@ impl Host {
                 "displayName": workspace.text("displayName")?,
                 "theme": theme,
                 "sidebarDancer": workspace.text("sidebarDancer")? != "0",
+                "language": workspace.text("language")?,
                 "minimized": false,
                 "device": workspace.text("device")?,
                 "deviceAddress": workspace.text("deviceAddress")?,
@@ -184,6 +186,16 @@ impl Host {
     fn preferences(&self, cmd: &str, data: &Value) -> Result<Value> {
         self.edit(|w, roster, current| {
             match cmd {
+                "resetSettings" => {
+                    let language = Language::from_code(text(data, "resolved")?)
+                        .context("Unsupported language")?;
+                    let profile = Settings::reset_preferences(text(data, "profile")?)?;
+                    w.reset_settings(text(data, "name")?, &profile)?;
+                    self.service.language.set(language);
+                    self.service.update_profile(&profile);
+                    *current = Some(profile.clone());
+                    return Ok(json!({"profile": profile, "catalog": language.json()}));
+                }
                 "saveDisplayName" => {
                     let name = data["displayName"].as_str().unwrap_or_default().trim();
                     ensure!(!name.is_empty(), "Enter your name.");
@@ -196,6 +208,24 @@ impl Host {
                         .context("Invalid sidebar preference")?;
                     w.save(&[("sidebarDancer", if enabled { "1" } else { "0" })])?;
                     return Ok(enabled.into());
+                }
+                "loadLanguage" | "setLanguage" => {
+                    let preference = if cmd == "setLanguage" {
+                        text(data, "language")?
+                    } else {
+                        ""
+                    };
+                    let code = if preference.is_empty() {
+                        text(data, "resolved")?
+                    } else {
+                        preference
+                    };
+                    let language = Language::from_code(code).context("Unsupported language")?;
+                    if cmd == "setLanguage" {
+                        w.save(&[("language", preference)])?;
+                    }
+                    self.service.language.set(language);
+                    return Ok(language.json().into());
                 }
                 "theme" => {
                     let name = text(data, "preference")?;
@@ -396,8 +426,10 @@ mod tests {
         assert!(init["profile"].is_null());
         assert_eq!(init["theme"], "dark");
         assert_eq!(init["sidebarDancer"], true);
+        assert_eq!(init["language"], "");
         host.request("saveDisplayName", json!({"displayName":"  Riley "}))?;
         host.request("setSidebarDancer", json!({"enabled":false}))?;
+        host.request("setLanguage", json!({"language":"pt-BR"}))?;
         host.request("theme", json!({"preference":"ember","resolved":"ember"}))?;
         host.request("rememberDevice", json!({"device":"test-01"}))?;
         host.request("remember", json!({"name":"Original","profile":"fps=20"}))?;
@@ -417,7 +449,8 @@ mod tests {
                 "rosterTag": null,
                 "minimized": false,
                 "theme": "ember",
-                "sidebarDancer": false
+                "sidebarDancer": false,
+                "language": "pt-BR"
             })
         );
         host.request("remember", json!({"name":"Change","profile":"fps=30"}))?;
@@ -425,6 +458,64 @@ mod tests {
         assert_eq!(open_dir(root)?.request("init", json!({}))?, init);
         Ok(())
     }
+    #[test]
+    fn reset_keeps_the_current_queue_and_accounts_after_reopening() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let host = open_dir(directory.path())?;
+        let baseline = host.request("init", json!({}))?;
+        let integrations = host.request("integrationSettings", json!({}))?;
+        host.request("saveDisplayName", json!({"displayName":"Riley"}))?;
+        host.request("setLanguage", json!({"language":"fr"}))?;
+        host.request("setSidebarDancer", json!({"enabled":false}))?;
+        host.request("theme", json!({"preference":"ember","resolved":"ember"}))?;
+        host.request("rememberDevice", json!({"device":"test-01"}))?;
+        for platform in ["discord", "telegram"] {
+            for (field, value) in [
+                ("owner", json!("123")),
+                ("goal_alerts", json!(true)),
+                ("failure_alerts", json!(true)),
+                ("report_minutes", json!(15)),
+            ] {
+                host.request(
+                    "saveIntegrationSetting",
+                    json!({ "platform":platform, "field":field, "value":value }),
+                )?;
+            }
+        }
+        let profile = "confidence=0.45\nthreads=1\n[[queue]]\nbrawler='Bull'\ntrophies=1000";
+        host.request("remember", json!({"name":"Custom","profile":profile}))?;
+        let reset = host.request(
+            "resetSettings",
+            json!({"name":"Custom","profile":profile,"resolved":"ja"}),
+        )?;
+        assert_eq!(host.service.language.get().code(), "ja");
+        assert_eq!(reset["catalog"], host.service.language.get().json());
+        let updated = text(&reset, "profile")?;
+        assert_eq!(host.prefs.lock().profile.as_deref(), Some(updated));
+        assert_eq!(
+            Settings::parse(updated)?,
+            Settings::parse("[[queue]]\nbrawler='Bull'\ntrophies=1000")?
+        );
+        host.close(None, false)?;
+        let host = open_dir(directory.path())?;
+        let init = host.request("init", json!({}))?;
+        for key in ["theme", "sidebarDancer", "language"] {
+            assert_eq!(init[key], baseline[key]);
+        }
+        assert_eq!(init["profile"], updated);
+        assert_eq!(init["name"], "Custom");
+        assert_eq!(init["displayName"], "Riley");
+        assert_eq!(init["device"], "test-01");
+        let saved = host.request("integrationSettings", json!({}))?;
+        for platform in ["discord", "telegram"] {
+            assert_eq!(saved[platform]["owner"], "123");
+            for key in ["goal_alerts", "failure_alerts", "report_minutes"] {
+                assert_eq!(saved[platform][key], integrations[platform][key]);
+            }
+        }
+        Ok(())
+    }
+
     #[test]
     fn invalid_changes_are_rejected_without_overwriting_data() -> Result<()> {
         let directory = tempfile::tempdir()?;
@@ -439,6 +530,17 @@ mod tests {
                 .is_err()
         );
         assert!(host.request("unknown", json!({})).is_err());
+        host.request("setLanguage", json!({"language":"fr"}))?;
+        for language in [json!("xx"), Value::Null, json!(false)] {
+            assert!(
+                host.request("setLanguage", json!({"language":language}))
+                    .is_err()
+            );
+        }
+        assert_eq!(host.request("init", json!({}))?["language"], "fr");
+        host.request("setLanguage", json!({"language":"","resolved":"ko"}))?;
+        assert_eq!(host.request("init", json!({}))?["language"], "");
+        assert_eq!(host.service.language.get().code(), "ko");
         host.request("saveProfile", json!({"name":"Working","profile":"fps=10"}))?;
         assert!(
             host.close(
