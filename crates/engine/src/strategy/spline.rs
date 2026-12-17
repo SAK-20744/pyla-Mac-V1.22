@@ -65,55 +65,59 @@ fn append_leg(
     let Err(at) = append_span(points, b, start, end, size, clear) else {
         return true;
     };
-    // The original grid leg is straight. Anchor a repair on it near the
-    // collision, and allow each side its own tangent at the new waypoint.
+    // Search both sides of the obstruction in grid-cell units. Commit a
+    // candidate only after both curved spans have passed clearance checks.
     let t = at.clamp(0.2, 0.8);
-    let split: Point = std::array::from_fn(|i| a[i] + t * (b[i] - a[i]));
-    let first = std::array::from_fn(|i| split[i] - a[i]);
-    let second = std::array::from_fn(|i| b[i] - split[i]);
-    for (to, left, right) in [
-        (split, start.map(|v| v * t), first),
-        (b, second, end.map(|v| v * (1. - t))),
-    ] {
-        if append_span(points, to, left, right, size, clear).is_err() {
-            if !clear(*points.last().unwrap(), to) {
-                return false;
-            }
-            points.push(to);
+    let leg = [b[0] - a[0], b[1] - a[1]];
+    let Some([x, y]) = unit([leg[0] * size[0], leg[1] * size[1]]) else {
+        return false;
+    };
+    let mark = points.len();
+    for radius in [0.5, -0.5, 1., -1., 2., -2., 3., -3.] {
+        let via = [
+            a[0] + leg[0] * t - y * radius / size[0],
+            a[1] + leg[1] * t + x * radius / size[1],
+        ];
+        if !clear(via, via) {
+            continue;
         }
+        let middle = tangent(a, via, b, size[0] / size[1]);
+        if append_span(points, via, start.map(|v| v * t), middle, size, clear).is_ok()
+            && append_span(points, b, middle, end.map(|v| v * (1. - t)), size, clear).is_ok()
+        {
+            return true;
+        }
+        points.truncate(mark);
     }
-    true
+    false
 }
 
 pub(super) fn route(grid: &Grid, scene: &Scene, path: &[Cell]) -> Option<Vec<Point>> {
-    if path.len() < 3 {
+    if path.len() < 2 {
         return None;
     }
-    let mut knots = vec![scene.player.point];
-    for group in path.windows(3) {
+    let mut knots = vec![(0, scene.player.point)];
+    for (i, group) in path.windows(3).enumerate() {
         let [a, b, c] = [group[0], group[1], group[2]];
         let delta =
             |p: Cell, q: Cell| [q[0] as isize - p[0] as isize, q[1] as isize - p[1] as isize];
         if delta(a, b) != delta(b, c) {
-            knots.push(grid.center(b));
+            knots.push((i + 1, grid.center(b)));
         }
     }
-    if knots.len() == 1 {
-        return None;
-    }
-    knots.push(grid.center(*path.last()?));
-    let mut points = vec![knots[0]];
+    knots.push((path.len() - 1, grid.center(*path.last()?)));
+    let mut points = vec![knots[0].1];
     for (i, pair) in knots.windows(2).enumerate() {
-        let (a, b) = (pair[0], pair[1]);
+        let [(_, a), (_, b)] = [pair[0], pair[1]];
         let leg = [b[0] - a[0], b[1] - a[1]];
         let start = if i == 0 {
             leg
         } else {
-            tangent(knots[i - 1], a, b, scene.ratio)
+            tangent(knots[i - 1].1, a, b, scene.ratio)
         };
         let end = knots
             .get(i + 2)
-            .map_or(leg, |&c| tangent(a, b, c, scene.ratio));
+            .map_or(leg, |&(_, c)| tangent(a, b, c, scene.ratio));
         let clear = |from, to: Point| {
             to.iter().all(|v| (0.0..1.).contains(v))
                 && steering::open(grid, from, to)
@@ -127,7 +131,9 @@ pub(super) fn route(grid: &Grid, scene: &Scene, path: &[Cell]) -> Option<Vec<Poi
             [grid.w as f64, grid.h as f64],
             &clear,
         ) {
-            return None;
+            // The next planning tick can choose a new route. Never publish
+            // or drive an unvalidated straight connection to the next knot.
+            break;
         }
     }
     Some(points)
@@ -151,11 +157,56 @@ pub(super) fn direction(grid: &Grid, scene: &Scene, points: &[Point]) -> Option<
 mod tests {
     use super::*;
     #[test]
+    fn an_obstructed_start_emits_no_unsafe_movement() {
+        use crate::vision::{Detection, Terrain};
+        let mut grid = Grid {
+            w: 12,
+            h: 12,
+            fastest: 1.,
+            costs: vec![1.; 144],
+            clearance: vec![super::super::gas::SAFE; 144],
+        };
+        let path = [
+            [2, 2],
+            [3, 2],
+            [4, 2],
+            [4, 3],
+            [4, 4],
+            [5, 5],
+            [6, 6],
+            [7, 6],
+            [8, 6],
+        ];
+        let start = grid.index(path[0]);
+        grid.costs[start] = 2.;
+        let player = Detection {
+            label: "player",
+            point: grid.center(path[0]),
+            score: 1.,
+            bounds: [0.; 4],
+        };
+        let mask = Terrain {
+            w: 12,
+            h: 12,
+            data: vec![0; 144].into(),
+        };
+        let scene = Scene {
+            objects: &[],
+            player: &player,
+            mask: &mask,
+            ratio: 1.,
+        };
+        let points = route(&grid, &scene, &path).unwrap();
+        assert_eq!(points, [player.point]);
+        assert!(direction(&grid, &scene, &points).is_none());
+    }
+
+    #[test]
     fn blocked_curve_adds_a_safe_waypoint_and_preserves_prior_points() {
         let a = [0.2, 0.5];
         let b = [0.8, 0.5];
         let mut points = vec![[0.1, 0.6], a];
-        let clear = |_: Point, p: Point| p[1] >= 0.49;
+        let clear = |_: Point, p: Point| !(p[0] > 0.43 && p[0] < 0.57 && p[1] < 0.51);
         assert!(append_leg(
             &mut points,
             b,
@@ -166,7 +217,7 @@ mod tests {
         ));
         assert_eq!(points[..2], [[0.1, 0.6], a]);
         assert_eq!(points.last(), Some(&b));
-        assert!(points[2..points.len() - 1].iter().any(|p| p[1] == 0.5));
+        assert!(points[2..points.len() - 1].iter().any(|p| p[1] > 0.51));
         assert!(points.windows(2).all(|p| clear(p[0], p[1])));
         assert!(!append_leg(
             &mut points,
