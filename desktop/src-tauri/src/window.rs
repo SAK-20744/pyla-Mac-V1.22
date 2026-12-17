@@ -277,7 +277,10 @@ pub fn run(paths: Paths, mut options: Options) -> Result<()> {
                             #[cfg(feature = "interface-test")]
                             if testing() {
                                 #[cfg(not(windows))]
-                                let _ = win.show();
+                                {
+                                    let _ = win.show();
+                                    let _ = win.set_focus();
+                                }
                                 let session =
                                     std::env::var("ALYP_TEST_SIZE").as_deref() == Ok("wide");
                                 let test = include_str!("../../tests/interface.js");
