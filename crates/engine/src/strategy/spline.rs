@@ -65,28 +65,35 @@ fn append_leg(
     let Err(at) = append_span(points, b, start, end, size, clear) else {
         return true;
     };
-    // The original grid leg is straight. Anchor a repair on it near the
-    // collision, and allow each side its own tangent at the new waypoint.
+    // Search both sides of the obstruction in grid-cell units. Commit a
+    // candidate only after both curved spans have passed clearance checks.
     let t = at.clamp(0.2, 0.8);
-    let split: Point = std::array::from_fn(|i| a[i] + t * (b[i] - a[i]));
-    let first = std::array::from_fn(|i| split[i] - a[i]);
-    let second = std::array::from_fn(|i| b[i] - split[i]);
-    for (to, left, right) in [
-        (split, start.map(|v| v * t), first),
-        (b, second, end.map(|v| v * (1. - t))),
-    ] {
-        if append_span(points, to, left, right, size, clear).is_err() {
-            if !clear(*points.last().unwrap(), to) {
-                return false;
-            }
-            points.push(to);
+    let leg = [b[0] - a[0], b[1] - a[1]];
+    let Some([x, y]) = unit([leg[0] * size[0], leg[1] * size[1]]) else {
+        return false;
+    };
+    let mark = points.len();
+    for radius in [0.5, -0.5, 1., -1., 2., -2., 3., -3.] {
+        let via = [
+            a[0] + leg[0] * t - y * radius / size[0],
+            a[1] + leg[1] * t + x * radius / size[1],
+        ];
+        if !clear(via, via) {
+            continue;
         }
+        let middle = tangent(a, via, b, size[0] / size[1]);
+        if append_span(points, via, start.map(|v| v * t), middle, size, clear).is_ok()
+            && append_span(points, b, middle, end.map(|v| v * (1. - t)), size, clear).is_ok()
+        {
+            return true;
+        }
+        points.truncate(mark);
     }
-    true
+    false
 }
 
 pub(super) fn route(grid: &Grid, scene: &Scene, path: &[Cell]) -> Option<Vec<Point>> {
-    if path.len() < 3 {
+    if path.len() < 2 {
         return None;
     }
     let mut knots = vec![(0, scene.player.point)];
@@ -98,13 +105,10 @@ pub(super) fn route(grid: &Grid, scene: &Scene, path: &[Cell]) -> Option<Vec<Poi
             knots.push((i + 1, grid.center(b)));
         }
     }
-    if knots.len() == 1 {
-        return None;
-    }
     knots.push((path.len() - 1, grid.center(*path.last()?)));
     let mut points = vec![knots[0].1];
     for (i, pair) in knots.windows(2).enumerate() {
-        let [(from, a), (to, b)] = [pair[0], pair[1]];
+        let [(_, a), (_, b)] = [pair[0], pair[1]];
         let leg = [b[0] - a[0], b[1] - a[1]];
         let start = if i == 0 {
             leg
@@ -119,7 +123,6 @@ pub(super) fn route(grid: &Grid, scene: &Scene, path: &[Cell]) -> Option<Vec<Poi
                 && steering::open(grid, from, to)
                 && scene.mask.clear(from, to, true)
         };
-        let mark = points.len();
         if !append_leg(
             &mut points,
             b,
@@ -128,10 +131,9 @@ pub(super) fn route(grid: &Grid, scene: &Scene, path: &[Cell]) -> Option<Vec<Poi
             [grid.w as f64, grid.h as f64],
             &clear,
         ) {
-            // Keep the planner's already-selected steps only on this leg.
-            // A rejected near-wall prefix must not erase later open bends.
-            points.truncate(mark);
-            points.extend(path[from + 1..=to].iter().map(|&cell| grid.center(cell)));
+            // The next planning tick can choose a new route. Never publish
+            // or drive an unvalidated straight connection to the next knot.
+            break;
         }
     }
     Some(points)
@@ -155,7 +157,7 @@ pub(super) fn direction(grid: &Grid, scene: &Scene, points: &[Point]) -> Option<
 mod tests {
     use super::*;
     #[test]
-    fn near_wall_prefix_keeps_the_open_bends_of_an_ally_route() {
+    fn an_obstructed_start_emits_no_unsafe_movement() {
         use crate::vision::{Detection, Terrain};
         let mut grid = Grid {
             w: 12,
@@ -195,18 +197,8 @@ mod tests {
             ratio: 1.,
         };
         let points = route(&grid, &scene, &path).unwrap();
-        assert_eq!(
-            &points[..3],
-            &[player.point, grid.center(path[1]), grid.center(path[2])]
-        );
-        let corner = grid.center(path[2]);
-        let next = grid.center(path[4]);
-        assert!(
-            points[3..]
-                .iter()
-                .any(|p| p[1] > corner[1] && p[1] < next[1] && (p[0] - corner[0]).abs() > 1e-5)
-        );
-        assert_eq!(points.last(), Some(&grid.center(path[8])));
+        assert_eq!(points, [player.point]);
+        assert!(direction(&grid, &scene, &points).is_none());
     }
 
     #[test]
@@ -214,7 +206,7 @@ mod tests {
         let a = [0.2, 0.5];
         let b = [0.8, 0.5];
         let mut points = vec![[0.1, 0.6], a];
-        let clear = |_: Point, p: Point| p[1] >= 0.49;
+        let clear = |_: Point, p: Point| !(p[0] > 0.43 && p[0] < 0.57 && p[1] < 0.51);
         assert!(append_leg(
             &mut points,
             b,
@@ -225,7 +217,7 @@ mod tests {
         ));
         assert_eq!(points[..2], [[0.1, 0.6], a]);
         assert_eq!(points.last(), Some(&b));
-        assert!(points[2..points.len() - 1].iter().any(|p| p[1] == 0.5));
+        assert!(points[2..points.len() - 1].iter().any(|p| p[1] > 0.51));
         assert!(points.windows(2).all(|p| clear(p[0], p[1])));
         assert!(!append_leg(
             &mut points,
