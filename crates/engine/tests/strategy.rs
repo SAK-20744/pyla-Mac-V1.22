@@ -803,6 +803,24 @@ fn remember_bush_entry_without_shooting_at_a_missing_enemy() -> anyhow::Result<(
 }
 
 #[test]
+fn bush_memory_survives_one_missing_terrain_read() -> anyhow::Result<()> {
+    let mut game = Duo::new()?;
+    Arc::make_mut(&mut game.terrain.data).fill(2);
+    game.tick(1., &[("enemy", 0.59)])?;
+    game.tick(1.1, &[("enemy", 0.59)])?;
+    let hidden = game.tick(1.2, &[])?;
+    assert_eq!(hidden.reason, "Avoiding last known bush position");
+    Arc::make_mut(&mut game.terrain.data).fill(0);
+    assert_eq!(game.tick(1.3, &[])?.reason, hidden.reason);
+    Arc::make_mut(&mut game.terrain.data).fill(2);
+    assert_eq!(game.tick(1.4, &[])?.reason, hidden.reason);
+    Arc::make_mut(&mut game.terrain.data).fill(0);
+    game.tick(1.5, &[])?;
+    assert_ne!(game.tick(1.65, &[])?.reason, hidden.reason);
+    Ok(())
+}
+
+#[test]
 fn open_ground_and_reappearing_enemies_leave_no_bush_threat() -> anyhow::Result<()> {
     let mut game = Duo::new()?;
     let enemy = [("enemy", 0.59)];
