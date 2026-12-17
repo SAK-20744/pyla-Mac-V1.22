@@ -87,7 +87,7 @@ pub(super) struct Report {
     pub progress: String,
     pub timings: Option<Timings>,
     pub queue_index: Option<usize>,
-    pub trophies: Option<i64>,
+    pub trophies: Option<u64>,
     pub goals: Arc<VecDeque<Goal>>,
     pub game_mode: String,
     pub matches: Option<u64>,

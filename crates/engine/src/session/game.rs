@@ -80,6 +80,9 @@ impl Game {
             Some(session.serial.clone()),
         )?;
         matches.on_goal = session.on_goal;
+        matches
+            .prestige
+            .load_roster(&paths.workspace, &settings.player_tag);
         let cuda = select_runtime(paths, settings, cancel)?;
         cancel.check()?;
         let runtime = Runtime::load(paths, false)?;

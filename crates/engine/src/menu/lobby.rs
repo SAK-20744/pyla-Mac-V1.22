@@ -4,7 +4,7 @@ use crate::{
         Word,
         words::{self, find},
     },
-    settings::Point,
+    settings::{Point, brawler_key},
 };
 use anyhow::{Result, bail};
 
@@ -65,10 +65,15 @@ impl Default for Lobby {
 }
 
 pub fn home(words: &[Word]) -> Option<Point> {
-    find(words, &["play", "jouer"], [0.53, 0.62, 1., 1.]).map(|w| w.point)
+    let play = find(words, &["play", "jouer"], [0.53, 0.62, 1., 1.])?;
+    words::play_again(words).is_none().then_some(play.point)
 }
 
 impl Lobby {
+    pub fn has_brawler(&self, name: &str) -> bool {
+        name.is_empty() || self.selected == name || brawler_key(&self.selected) == brawler_key(name)
+    }
+
     pub fn selecting(&self) -> bool {
         self.phase != Phase::Home
     }
@@ -122,9 +127,7 @@ impl Lobby {
         if now - self.at < 1.2 {
             return Action::status("Waiting");
         }
-        if (known
-            || words::result(words, false).is_some()
-            || find(words, &["play again", "rejouer"], words::ALL).is_some())
+        if (known || words::result(words, false).is_some() || words::play_again(words).is_some())
             && let Some(w) = find(words, &words::DISMISS, [0., 0.5, 1., 1.])
         {
             return self.action(now, "Dismiss results", Some(w.point));
@@ -137,7 +140,7 @@ impl Lobby {
         words: &[Word],
         name: &str,
         now: f64,
-        outcome: bool,
+        play: Option<Point>,
         mut template: impl FnMut(&str) -> Result<Option<Screen>>,
         keyboard: impl FnOnce() -> Result<bool>,
     ) -> Result<Action> {
@@ -147,7 +150,7 @@ impl Lobby {
             self.phase = Phase::Home;
             self.pending.clear();
         }
-        if self.selected != name && self.selection_started.is_some_and(|t| now - t >= 35.) {
+        if self.selection_started.is_some_and(|t| now - t >= 35.) && !self.has_brawler(name) {
             bail!("Could not select {name}. Return to the brawler lobby and try again.");
         }
         if now - self.at < 1.2 {
@@ -157,8 +160,8 @@ impl Lobby {
             self.phase = Phase::Home;
             self.pending.clear();
         }
-        if !outcome && let Some(play) = home(words) {
-            if !name.is_empty() && self.selected != name {
+        if let Some(play) = play {
+            if !self.has_brawler(name) {
                 self.selection_started.get_or_insert(now);
                 if self.phase == Phase::List && now - self.phase_since < 3. {
                     return Ok(Action::status("Opening brawlers"));
@@ -177,7 +180,7 @@ impl Lobby {
             self.phase = Phase::Home;
             return Ok(self.action(now, "Start match", Some(play)));
         }
-        if !name.is_empty() && !outcome {
+        if !name.is_empty() {
             let header = words::collection(words);
             if let Some(button) = self.confirmation(words, name, header) {
                 self.pending = name.into();
@@ -228,7 +231,7 @@ impl Lobby {
                 return Ok(self.card(now, name, card));
             }
         }
-        let action = self.dismiss(words, now, outcome);
+        let action = self.dismiss(words, now, false);
         if action.point.is_none() && self.phase == Phase::Confirm {
             return Ok(Action::status(format!("Verifying {name}")));
         }

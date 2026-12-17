@@ -7,7 +7,7 @@ mod templates;
 
 use crate::{
     frame::Frame,
-    history::matches::Matches,
+    history::matches::{Matches, TROPHIES_PER_PRESTIGE},
     hud::Hsv,
     ocr::{Reader, Word, trophy_count, words},
     settings::{DUO, Point, Region, SOLO, TRIO},
@@ -79,6 +79,14 @@ impl Default for Intro {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct TrophySample {
+    index: usize,
+    since: f64,
+    captured_at: f64,
+    value: Option<u64>,
+}
+
 pub struct Menu<R = Reader> {
     pub reader: R,
     pub matches: Matches,
@@ -100,9 +108,8 @@ pub struct Menu<R = Reader> {
     pub state: String,
     pub action: Option<Action>,
     pub outcome: Option<String>,
-    pub trophy_sample: Option<(usize, f64, Option<u64>)>,
+    pub(crate) trophy_sample: Option<TrophySample>,
     pub rematch: Option<(usize, f64)>,
-    after_match: Option<(i64, f64, Option<u64>)>,
     reward: Reward,
     screen: Option<Screen>,
     screen_at: f64,
@@ -157,7 +164,6 @@ impl<R: Recognition> Menu<R> {
             outcome: None,
             trophy_sample: None,
             rematch: None,
-            after_match: None,
             reward: Reward::Idle,
             screen: None,
             screen_at: NEVER,
@@ -196,7 +202,6 @@ impl<R: Recognition> Menu<R> {
         self.selection = None;
         self.trophy_sample = None;
         self.rematch = None;
-        self.after_match = None;
         self.manual_index = None;
     }
 
@@ -228,13 +233,23 @@ impl<R: Recognition> Menu<R> {
 
     fn count(&mut self, frame: &Frame, words: &[Word]) -> Result<Option<u64>> {
         let region = self.matches.settings.trophy_region;
-        if let Some(value) = trophy_count(frame, words, region) {
-            return Ok(Some(value));
+        let label = trophy_count(frame, words, region);
+        if let Some(value) = label
+            && (value >= TROPHIES_PER_PRESTIGE
+                || self.matches.entry().trophies < TROPHIES_PER_PRESTIGE)
+            && let Some(total) = self.matches.trophy_total(value)
+        {
+            return Ok(Some(total));
         }
         let start = Instant::now();
-        let value = self.reader.trophies(frame, region)?;
+        let focused = self.reader.trophies(frame, region)?;
         *self.ocr_ms.get_or_insert(0.) += (start.elapsed().as_secs_f64() * 100000.).round() / 100.;
-        Ok(value)
+        let value = match (label, focused) {
+            (Some(short), Some(full)) if full % TROPHIES_PER_PRESTIGE == short => Some(full),
+            (Some(a), Some(b)) if a != b => None,
+            _ => focused.or(label),
+        };
+        Ok(value.and_then(|n| self.matches.trophy_total(n)))
     }
 
     fn note_intro(&mut self, words: &[Word]) -> bool {

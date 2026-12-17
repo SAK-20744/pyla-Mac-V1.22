@@ -3,6 +3,7 @@ pub mod events;
 mod exchange;
 mod hash;
 pub mod matches;
+mod prestige;
 mod queries;
 mod trophies;
 

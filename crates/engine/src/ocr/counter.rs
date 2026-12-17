@@ -138,18 +138,33 @@ pub(super) fn digits(patch: &Frame) -> Option<Frame> {
             continue;
         }
         let mut line = first;
+        let mut separator = 0;
+        let mut suffix_digits = 0;
         for next in &glyphs[i + 1..] {
-            if next.x > line.x + line.w + first.h / 2 {
+            let gap = next.x.saturating_sub(line.x + line.w);
+            if gap > first.h {
                 break;
             }
             if next.y.abs_diff(first.y) <= first.h / 4 && next.h.abs_diff(first.h) <= first.h / 3 {
+                if gap > first.h / 2 {
+                    if separator != 0 {
+                        return None;
+                    }
+                    separator = gap;
+                }
+                if separator != 0 {
+                    suffix_digits += 1;
+                }
                 line.w = line.w.max(next.x + next.w - line.x);
                 let bottom = (line.y + line.h).max(next.y + next.h);
                 line.y = line.y.min(next.y);
                 line.h = bottom - line.y;
             }
         }
-        if found.is_some() || line.w > line.h * 4 {
+        if found.is_some()
+            || line.w > line.h * 4 + separator
+            || separator != 0 && suffix_digits != 3
+        {
             return None;
         }
         found = Some(line);
@@ -200,6 +215,26 @@ mod tests {
         assert_eq!(
             crop.row(crop.h / 2).iter().filter(|&&c| c == 255).count(),
             3 * 8 * 3
+        );
+    }
+
+    #[test]
+    fn a_thousands_separator_must_not_leave_just_the_first_digit() {
+        let patch = image(200, 120, |x, y| {
+            if (30..47).contains(&y) {
+                match x {
+                    53..73 => return [16, 158, 255],
+                    80..89 | 103..117 | 119..133 | 135..149 => return [255; 3],
+                    _ => {}
+                }
+            }
+            [0; 3]
+        });
+        let strip = digits(&patch).unwrap();
+        assert!(strip.w >= 69);
+        assert_eq!(
+            strip.row(strip.h / 2).iter().filter(|&&c| c == 255).count(),
+            (9 + 3 * 14) * 3
         );
     }
 
