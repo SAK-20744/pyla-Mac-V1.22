@@ -1,0 +1,39 @@
+name: Remove merged branch refs
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/consolidate-refs.yml']
+permissions:
+  contents: write
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - name: Remove only the verified merged tips
+        shell: bash
+        run: |
+          set -euo pipefail
+          leases=()
+          deletes=()
+          while read -r branch tip; do
+            git merge-base --is-ancestor "$tip" HEAD
+            leases+=("--force-with-lease=refs/heads/$branch:$tip")
+            deletes+=(":refs/heads/$branch")
+          done <<'BRANCHES'
+          contrib/alyp-1.1.2-build-21 318f159ced0d7b75642f0ac46921014fcdaad396
+          feature/continuous-steering 7466ea7424f9e0f768c9d86473696ee90ac1e586
+          fix/local-spline-fallback 2bf6e85a85b100a1be9bb84b3845692367f1480d
+          fix/play-again-trophy-queues 780b1b88a63f09e372226c49c66dbcbea55ab01f
+          gameplay/ball-lanes-and-hazards 4d14e61d6b34beb7e3931e1565a3aff5fb68a55e
+          gameplay/bush-memory 549f7b5e74df313f6b3a32ba3bb4700c479ea0f5
+          gameplay/spline-routes 0d2a3a279afa2f3e18da57adf2804ac3fd3b1090
+          integration/spline-gameplay b17056381c63c49ce85797988ea79a9b0568bc69
+          preview/isolated-arm64 c1f8accbc8a9b8ede658117d0ada6a90e4bc9146
+          preview/spline-gameplay 0871322bf19c27e234b0d8cf4b2a2094b5272399
+          restore/movement-8d428f5 75a06cf499112164350fc82a64247b34dde58ef3
+          restore/movement-a78f8c3 447cba7bb9c6c67d6d391484f2164f5c3a721b7f
+          BRANCHES
+          git push --atomic "${leases[@]}" origin "${deletes[@]}"
