@@ -403,7 +403,14 @@ fn choose_destination(
         }
         return Destination([x, y], "Holding position");
     }
+    // In a quiet Showdown lane, close on a detected box before following an ally.
+    let uncontested_box = if tick.mode.showdown() && targets.foe.is_none() {
+        boxes
+    } else {
+        None
+    };
     collect
+        .or(uncontested_box)
         .or_else(|| {
             if style == "support" {
                 follow(0.22)

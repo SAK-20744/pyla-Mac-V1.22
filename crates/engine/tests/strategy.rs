@@ -300,6 +300,19 @@ impl Duo {
 }
 
 #[test]
+fn support_closes_on_an_uncontested_box_before_following_an_ally() -> anyhow::Result<()> {
+    let mut game = Duo::new()?;
+    game.settings.spline_paths = true;
+    let far = game.tick(1., &[("teammate", 0.2), ("box", 0.8)])?;
+    assert_eq!(far.reason, "Moving toward a box");
+    assert!(far.direction.is_some_and(|d| d[0] > 0.));
+    let near = game.tick(1.1, &[("teammate", 0.2), ("box", 0.62)])?;
+    assert_eq!(near.target_label, Some("box"));
+    assert_eq!(near.ability, Some("attack"));
+    Ok(())
+}
+
+#[test]
 fn spline_follow_bridges_a_missed_ally_and_holds_nearby() -> anyhow::Result<()> {
     let mut game = Duo::new()?;
     game.settings.spline_paths = true;
