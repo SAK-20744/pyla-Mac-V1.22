@@ -25,8 +25,14 @@ fn detect(frame: &Frame, player_y: f64) -> Option<Mouth> {
         for delta in [
             0isize, -2, 2, -4, 4, -6, 6, -8, 8, -12, 12, -16, 16, -20, 20, -24, 24, -28, 28, -32,
             32, -36, 36, -40, 40, -44, 44, -48, 48,
-        ] {
+        ]
+        .into_iter()
+        .chain((52isize..=216).step_by(4).flat_map(|x| [-x, x]))
+        {
             let offset = px(delta.unsigned_abs());
+            if offset + px(19) >= w / 2 {
+                continue;
+            }
             let x = if delta < 0 {
                 w / 2 - offset
             } else {
@@ -133,6 +139,54 @@ fn clearance(scene: &Scene, p: Point, tracks: &[perception::Track], speed: f64) 
             ball.minimum_clearance(keeper, travel)
         })
         .fold(0.13, f64::min)
+}
+
+// Aim for the receiver's position when the ball arrives. Use a current
+// detection as the anchor so an old track cannot invent a receiver.
+pub(super) fn pass(scene: &Scene, senses: &perception::Perception) -> Option<Point> {
+    let mut best = None;
+    let mut best_score = f64::NEG_INFINITY;
+    for ally in scene.objects.iter().filter(|o| o.label == "teammate") {
+        let pos = [ally.point[0] * scene.ratio, ally.point[1]];
+        let velocity = senses
+            .allies
+            .iter()
+            .find(|t| t.hits >= 3 && t.pos == pos)
+            .map_or([0.; 2], |t| t.velocity);
+        let Some(offset) =
+            super::targets::intercept(scene.offset(ally.point), velocity, 0.94, 0.34)
+        else {
+            continue;
+        };
+        let p = [
+            scene.player.point[0] + offset[0] / scene.ratio,
+            scene.player.point[1] + offset[1],
+        ];
+        if offset[1] > -0.045
+            || scene.distance(p) < 0.12
+            || !open(scene, p)
+            || !corridor(scene, p, 0.011, false)
+            || super::damage::marked(scene, p)
+            || clearance(scene, p, &senses.enemies, 0.94) < 0.065
+        {
+            continue;
+        }
+        let space = scene
+            .objects
+            .iter()
+            .filter(|o| o.label == "enemy")
+            .map(|o| ((o.point[0] - p[0]) * scene.ratio).hypot(o.point[1] - p[1]))
+            .fold(0.32, f64::min);
+        if space < 0.18 {
+            continue;
+        }
+        let score = -offset[1] + space * 0.5;
+        if score > best_score {
+            best_score = score;
+            best = unit(offset);
+        }
+    }
+    best
 }
 
 fn choose(scene: &Scene, mouth: Mouth, healthy: bool, tracks: &[perception::Track]) -> Play {
@@ -310,6 +364,39 @@ mod tests {
         scene.mask = &wall;
         assert!(matches!(hockey(&scene, mouth), Play::Regular));
         assert!(matches!(choose(&scene, mouth, true, &[]), Play::Regular));
+    }
+
+    #[test]
+    fn lead_a_forward_receiver_and_reject_a_crossing_interceptor() {
+        let mask = Terrain {
+            w: 100,
+            h: 100,
+            data: Arc::new(vec![0; 10000]),
+        };
+        let player = actor("player", 0.5, 0.5);
+        let objects = [actor("teammate", 0.5, 0.25)];
+        let scene = Scene {
+            objects: &objects,
+            player: &player,
+            mask: &mask,
+            ratio: 1.,
+        };
+        let mut senses = perception::Perception::default();
+        senses.allies.push(perception::Track {
+            id: 1,
+            hits: 3,
+            pos: objects[0].point,
+            velocity: [0.2, 0.],
+        });
+        let aim = pass(&scene, &senses).unwrap();
+        assert!(aim[0] > 0.1 && aim[1] < -0.9);
+        senses.enemies.push(perception::Track {
+            id: 2,
+            hits: 3,
+            pos: [0.56, 0.38],
+            velocity: [-0.3, 0.],
+        });
+        assert!(pass(&scene, &senses).is_none());
     }
 
     #[test]
