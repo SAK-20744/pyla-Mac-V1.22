@@ -448,8 +448,6 @@ pub fn showdown(words: &[Word]) -> Option<&'static str> {
 pub fn game_mode(words: &[Word]) -> Option<&'static str> {
     if label(words, &["brawlball"], ALL).is_some() {
         Some(BRAWL_BALL)
-    } else if label(words, &["brawlhockey"], ALL).is_some() {
-        Some(crate::settings::BRAWL_HOCKEY)
     } else {
         showdown(words)
     }

@@ -15,7 +15,7 @@ static ALLOC: monty_alloc::LimitedAllocator = monty_alloc::LimitedAllocator;
 
 const LIMIT: usize = 4 * 1024 * 1024;
 const MAX_STATE: usize = 64 * 1024;
-const NAMES: [&str; 25] = [
+const NAMES: [&str; 24] = [
     "width",
     "brawler",
     "brawlers_info",
@@ -39,7 +39,6 @@ const NAMES: [&str; 25] = [
     "navigation",
     "ground",
     "style_options",
-    "tile_units",
     "observations",
 ];
 const ACTIONS: [&str; 6] = [
@@ -255,34 +254,33 @@ impl Program {
             .collect::<Result<Vec<_>>>()?;
         ensure!(state.type_name() == "dict", "Invalid persistent data");
         state_limit(*state, 0, &mut { MAX_STATE })?;
-        if movement != self.movement {
-            self.changed = now;
-            self.movement = movement;
-        }
-        self.state = (*state).to_owned();
         let mut out = json!({"movement":movement,"actions":actions});
         let pairs = aims.items().context("Invalid aim list")?;
-        ensure!(pairs.len() <= 128, "Too many aims");
+        ensure!(pairs.len() <= actions.len(), "Too many aims");
         if !pairs.is_empty() {
-            let mut directions = vec![None; actions.len()];
-            let mut lengths = vec![None; actions.len()];
+            let mut offsets = vec![None; actions.len()];
             for pair in pairs {
                 let values = pair.items().context("Invalid aim")?;
                 let [idx, x, y] = values.as_slice() else {
                     bail!("Invalid aim")
                 };
-                let i = finite(*idx)? as usize;
+                let index = finite(*idx)?;
+                ensure!(index.fract() == 0. && index >= 0., "Invalid action index");
+                let slot = offsets
+                    .get_mut(index as usize)
+                    .context("Invalid action index")?;
+                ensure!(slot.is_none(), "Duplicate action aim");
                 let (x, y) = (finite(*x)?, finite(*y)?);
-                let length = x.hypot(y);
-                if length > 0. && length.is_finite() {
-                    *directions.get_mut(i).context("Invalid action index")? =
-                        Some([x / length, y / length]);
-                    lengths[i] = Some(length);
-                }
+                ensure!(x.hypot(y).is_finite(), "Invalid aim");
+                *slot = Some([x, y]);
             }
-            out["aims"] = json!(directions);
-            out["aim_lengths"] = json!(lengths);
+            out["aims"] = json!(offsets);
         }
+        if movement != self.movement {
+            self.changed = now;
+            self.movement = movement;
+        }
+        self.state = (*state).to_owned();
         Ok(out)
     }
 }
@@ -315,7 +313,7 @@ fn run(input: &mut impl BufRead, out: &mut impl Write) -> Result<()> {
     while let Some(context) = read(input)? {
         let result = program.execute(&context, |query| {
             send(out, &query)?;
-            read(input)?.context("Missing gas sample")
+            read(input)?.context("Missing playstyle response")
         })?;
         send(out, &result)?;
     }
@@ -412,16 +410,46 @@ mod tests {
     }
 
     #[test]
-    fn aimed_actions_are_independent_and_normalized() -> Result<()> {
+    fn aimed_actions_keep_their_own_offsets() -> Result<()> {
         let mut script = Program::new(
             "attack(x=3,y=4,relative=True)\nuse_super(x=960,y=510)\nuse_gadget()\nmovement=None",
         )?;
         let mut input = context();
         input["ground"] = json!([960, 540]);
         let out = script.execute(&input, |_| unreachable!())?;
-        assert_eq!(out["aim_lengths"], json!([5., 30., null]));
-        assert_eq!(out["aims"], json!([[0.6, 0.8], [0., -1.], null]));
+        assert_eq!(out["aims"], json!([[3., 4.], [0., -30.], null]));
         assert_eq!(out["movement"], json!([0., 0.]));
+        Ok(())
+    }
+
+    #[test]
+    fn script_motion_uses_frame_coordinates_and_keeps_stationary_targets() -> Result<()> {
+        let mut frame = context();
+        frame["ground"] = json!([960, 540, 27, -54]);
+        frame["observations"] = json!({
+            "range":500,
+            "enemies":[{"id":2,"point":[1068, 540],"motion":[0,1]}],
+            "shots":[
+                {"id":1,"point":[852,540],"velocity":[4,0],"team":"enemy","radius":0.1},
+                {"id":2,"point":[906,540],"velocity":[4,0],"team":"enemy","radius":0.1},
+                {"id":3,"point":[906,540],"velocity":[-4,0],"team":"enemy","radius":0.1},
+                {"id":4,"point":[906,540],"velocity":[4,0],"team":"ally","radius":0.1}
+            ]
+        });
+        let mut script = Program::new(
+            r#"p = (960,540)
+foe = (1068,540)
+assert screen_point(world_point(p)) == p
+v = compute_enemy_movement(foe)
+assert v == (0,1)
+assert calculate_intercept_point(p,foe,v,0) == foe
+assert calculate_intercept_point(p,foe,v,3000)[1] > 540
+assert future_position(p,1,(1,0),600) == foe
+assert [s["id"] for s in incoming_projectiles()] == [2,1]
+movement = (len(incoming_projectiles(0.3)),len(find_projectiles()))"#,
+        )?;
+        let out = script.execute(&frame, |_| unreachable!())?;
+        assert_eq!(out["movement"], json!([1., 4.]));
         Ok(())
     }
 
@@ -438,6 +466,10 @@ mod tests {
     fn rejects_bad_outputs() {
         for script in [
             "actions=['wrong']",
+            "actions=['attack']; action_aims=[(-1, 0, 1)]",
+            "actions=['attack']; action_aims=[(0.5, 0, 1)]",
+            "actions=['attack']; action_aims=[(1, 0, 1)]",
+            "actions=['attack','gadget']; action_aims=[(0, 0, 1), (0, 1, 0)]",
             "movement=(float('inf'),0)",
             "persistent_data=[]",
             "persistent_data['x']=persistent_data",

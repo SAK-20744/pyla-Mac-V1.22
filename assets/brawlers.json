@@ -142,8 +142,7 @@
       "lob": false,
       "super_lob": true,
       "hold_seconds": 0,
-      "retreat_range": 0.0,
-      "projectile_speed": 0.6
+      "retreat_range": 0.0
     }
   },
   {
@@ -155,8 +154,7 @@
       "lob": false,
       "super_lob": true,
       "hold_seconds": 0,
-      "retreat_range": 0.0,
-      "projectile_speed": 0.6
+      "retreat_range": 0.0
     }
   },
   {
@@ -321,8 +319,7 @@
       "lob": false,
       "super_lob": true,
       "hold_seconds": 0,
-      "retreat_range": 0.0,
-      "projectile_speed": 0.833333
+      "retreat_range": 0.0
     }
   },
   {
@@ -348,8 +345,7 @@
       "lob": false,
       "super_lob": false,
       "hold_seconds": 0,
-      "retreat_range": 0.0,
-      "projectile_speed": 0.6
+      "retreat_range": 0.0
     }
   },
   {
@@ -444,8 +440,7 @@
       "lob": true,
       "super_lob": true,
       "hold_seconds": 0,
-      "retreat_range": 0.0,
-      "projectile_speed": 0.6
+      "retreat_range": 0.0
     }
   },
   {
@@ -567,8 +562,7 @@
       "lob": false,
       "super_lob": true,
       "hold_seconds": 0,
-      "retreat_range": 0.0,
-      "projectile_speed": 0.583333
+      "retreat_range": 0.0
     }
   },
   {
@@ -661,8 +655,7 @@
       "lob": false,
       "super_lob": true,
       "hold_seconds": 0,
-      "retreat_range": 0.0,
-      "projectile_speed": 0.833333
+      "retreat_range": 0.0
     }
   },
   {
@@ -881,8 +874,7 @@
       "lob": true,
       "super_lob": false,
       "hold_seconds": 3,
-      "retreat_range": 0.0,
-      "projectile_speed": 0.6
+      "retreat_range": 0.0
     }
   },
   {
@@ -909,8 +901,7 @@
       "lob": true,
       "super_lob": true,
       "hold_seconds": 0,
-      "retreat_range": 0.0,
-      "projectile_speed": 0.6
+      "retreat_range": 0.0
     }
   },
   {
@@ -963,8 +954,7 @@
       "lob": true,
       "super_lob": true,
       "hold_seconds": 0,
-      "retreat_range": 0.0,
-      "projectile_speed": 0.6
+      "retreat_range": 0.0
     }
   },
   {
@@ -976,8 +966,7 @@
       "lob": false,
       "super_lob": true,
       "hold_seconds": 0,
-      "retreat_range": 0.0,
-      "projectile_speed": 0.316667
+      "retreat_range": 0.0
     }
   },
   {
@@ -1031,8 +1020,7 @@
       "lob": false,
       "super_lob": false,
       "hold_seconds": 0,
-      "retreat_range": 0.0,
-      "projectile_speed": 0.583333
+      "retreat_range": 0.0
     }
   },
   {
@@ -1071,8 +1059,7 @@
       "lob": false,
       "super_lob": false,
       "hold_seconds": 0,
-      "retreat_range": 0.0,
-      "projectile_speed": 0.833333
+      "retreat_range": 0.0
     }
   },
   {
@@ -1140,8 +1127,7 @@
       "lob": true,
       "super_lob": true,
       "hold_seconds": 0,
-      "retreat_range": 0.0,
-      "projectile_speed": 0.6
+      "retreat_range": 0.0
     }
   },
   {
@@ -1167,8 +1153,7 @@
       "lob": false,
       "super_lob": true,
       "hold_seconds": 0,
-      "retreat_range": 0.0,
-      "projectile_speed": 0.6
+      "retreat_range": 0.0
     }
   },
   {
@@ -1236,8 +1221,7 @@
       "lob": false,
       "super_lob": true,
       "hold_seconds": 0,
-      "retreat_range": 0.0,
-      "projectile_speed": 0.6
+      "retreat_range": 0.0
     }
   },
   {
@@ -1249,8 +1233,7 @@
       "lob": false,
       "super_lob": false,
       "hold_seconds": 0,
-      "retreat_range": 0.0,
-      "projectile_speed": 0.6
+      "retreat_range": 0.0
     }
   },
   {
@@ -1277,8 +1260,7 @@
       "lob": true,
       "super_lob": false,
       "hold_seconds": 0,
-      "retreat_range": 0.0,
-      "projectile_speed": 0.6
+      "retreat_range": 0.0
     }
   },
   {
@@ -1317,8 +1299,7 @@
       "lob": true,
       "super_lob": true,
       "hold_seconds": 0,
-      "retreat_range": 0.0,
-      "projectile_speed": 0.6
+      "retreat_range": 0.0
     }
   },
   {
@@ -1398,8 +1379,7 @@
       "lob": false,
       "super_lob": false,
       "hold_seconds": 0,
-      "retreat_range": 0.0,
-      "projectile_speed": 0.6
+      "retreat_range": 0.0
     }
   },
   {

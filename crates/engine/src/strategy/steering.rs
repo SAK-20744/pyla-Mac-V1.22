@@ -1,7 +1,5 @@
 use super::{Cell, Grid, Point, Scene, gas, step, unit};
 
-// Walk the segment from the actual sub-cell position. A diagonal crossing
-// touches both side cells, so a shortcut can't squeeze between two walls.
 pub(super) fn open(grid: &Grid, from: Point, to: Point) -> bool {
     let safe = |p| grid.safe_ground(p) && grid.gas_distance(p) > gas::MARGIN;
     let mut p = grid.cell(from);
@@ -141,7 +139,6 @@ pub(super) fn direction(
             None
         }
     };
-    // Don't smooth away a faster lane chosen by the route search.
     let ahead = path.iter().take(11).skip(1);
     let boost = ahead.clone().position(|&p| grid.cost(p) < 0.98);
     if let Some(i) = boost {

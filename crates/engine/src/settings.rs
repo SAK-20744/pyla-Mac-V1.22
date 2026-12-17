@@ -12,12 +12,11 @@ pub type Region = [f64; 4];
 pub type Controls = BTreeMap<String, Point>;
 pub const TROPHY_REGION: Region = [0.36, 0.10, 0.64, 0.33];
 pub const MENU_MAX_AGE: f64 = 2.5;
-pub const BRAWL_HOCKEY: &str = "brawl_hockey";
 pub const BRAWL_BALL: &str = "brawl_ball";
 pub const SOLO: &str = "solo_showdown";
 pub const DUO: &str = "duo_showdown";
 pub const TRIO: &str = "trio_showdown";
-pub const GAME_MODES: [&str; 5] = [BRAWL_BALL, SOLO, DUO, TRIO, BRAWL_HOCKEY];
+pub const GAME_MODES: [&str; 4] = [BRAWL_BALL, SOLO, DUO, TRIO];
 pub const PRIORITIES: [&str; 5] = ["objectives", "opponents", "allies", "explore", "hold"];
 pub const ABILITIES: [&str; 3] = ["super", "gadget", "hypercharge"];
 pub const BUTTONS: [&str; 5] = ["move", "attack", "super", "gadget", "hypercharge"];
@@ -92,12 +91,10 @@ fn builtin(style: &str) -> bool {
 #[serde(rename_all = "snake_case")]
 pub enum GadgetMode {
     #[default]
-    Legacy,
+    Auto,
     Tap,
     Direction,
     Place,
-    Cover,
-    Deny,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -131,9 +128,9 @@ impl Default for Entry {
             wins: 0,
             trophies: 0,
             abilities: ABILITIES.map(String::from).into(),
-            gadget_mode: GadgetMode::Legacy,
+            gadget_mode: GadgetMode::Auto,
             gadget_range: 0.24,
-            projectile_speed: 0.6,
+            projectile_speed: 0.,
             lob: false,
             super_reach: 0.43,
             super_lob: false,
@@ -146,7 +143,11 @@ impl Default for Entry {
 
 impl Entry {
     pub(crate) fn is_thunder_frogs(&self) -> bool {
-        brawler_key(&self.brawler) == "thunderfrogs"
+        self.brawler
+            .bytes()
+            .filter(u8::is_ascii_alphanumeric)
+            .map(|b| b.to_ascii_lowercase())
+            .eq(b"thunderfrogs".iter().copied())
     }
 
     pub(crate) fn safe_range(&self) -> f64 {
@@ -237,9 +238,6 @@ pub struct Settings {
     pub frozen_screen_restart: u32,
     pub no_detections_restart: u32,
     pub play_again_on_win: bool,
-    // Accept the retired switch when loading older profiles.
-    #[serde(skip_serializing)]
-    pub trophy_streak: bool,
     pub press_showdown_exit: bool,
     pub low_memory_cpu: bool,
     pub gpu_fp16: bool,
@@ -255,7 +253,6 @@ pub struct Settings {
     pub aim_delay_ms: u32,
     pub minimum_attack_delay: f64,
     pub smooth_movement: bool,
-    pub spline_paths: bool,
     pub custom_priorities: [String; 5],
     #[serde(skip_serializing_if = "Option::is_none")]
     pub default_playstyle: Option<String>,
@@ -292,7 +289,6 @@ impl Default for Settings {
             frozen_screen_restart: 60,
             no_detections_restart: 300,
             play_again_on_win: false,
-            trophy_streak: false,
             press_showdown_exit: true,
             low_memory_cpu: false,
             gpu_fp16: false,
@@ -301,13 +297,12 @@ impl Default for Settings {
             game_mode: "auto".into(),
             pyla_options: BTreeMap::new(),
             pyla_styles: BTreeMap::new(),
-            projectile_dodge: true,
-            read_badges: true,
-            camera_tracking: true,
+            projectile_dodge: false,
+            read_badges: false,
+            camera_tracking: false,
             aim_delay_ms: 0,
             minimum_attack_delay: 0.28,
             smooth_movement: true,
-            spline_paths: false,
             custom_priorities: PRIORITIES.map(String::from),
             default_playstyle: None,
             brawler_playstyles: BTreeMap::new(),
@@ -340,6 +335,7 @@ impl Settings {
                 "queue"
                     | "player_tag"
                     | "pyla_styles"
+                    | "pyla_options"
                     | "custom_priorities"
                     | "default_playstyle"
                     | "brawler_playstyles"
@@ -409,11 +405,16 @@ impl Settings {
         ensure!(
             self.pyla_options.len() <= 32
                 && self.pyla_options.iter().all(|(name, opts)| {
-                    name.len() <= 320
+                    self.pyla_styles.contains_key(name)
                         && opts.len() <= 64
                         && opts.iter().all(|(key, v)| {
                             !key.is_empty()
                                 && key.len() <= 80
+                                && !key.chars().any(char::is_control)
+                                && !matches!(
+                                    key.as_str(),
+                                    "__proto__" | "constructor" | "prototype"
+                                )
                                 && (v.is_boolean()
                                     || v.is_number()
                                     || v.as_str().is_some_and(|s| s.len() <= 256))
@@ -734,6 +735,8 @@ default_playstyle = "support"
 custom_priorities = ["opponents", "objectives", "allies", "explore", "hold"]
 [pyla_styles]
 Example = "move()"
+[pyla_options.Example]
+tile_units = true
 [brawler_playstyles]
 bull = "pyla:Example"
 [[queue]]
@@ -745,7 +748,7 @@ brawler = "Colt"
 wins = 5
 "##;
         let raw = format!(
-            "threads=1\nprovider='cpu'\nconfidence=0.42\nobjective_confidence=0.43\nsmooth_movement=false\nrecord_trace=true\nviewport=[0.1,0.1,0.9,0.9]\ntrophy_region=[0.9,0.1,0.1,0.2]\n{content}"
+            "threads=1\nprovider='cpu'\nconfidence=0.42\nobjective_confidence=0.43\nsmooth_movement=false\nread_badges=true\naim_delay_ms=60\nrecord_trace=true\nviewport=[0.1,0.1,0.9,0.9]\ntrophy_region=[0.9,0.1,0.1,0.2]\n{content}"
         );
         let reset = Settings::reset_preferences(&raw)?;
         assert_eq!(Settings::parse(&reset)?, Settings::parse(content)?);
@@ -762,7 +765,12 @@ wins = 5
     fn every_catalog_entry_can_round_trip_and_keep_individual_defaults() -> Result<()> {
         for row in CATALOG.values() {
             let s = Settings::parse(&format!("[[queue]]\nbrawler={}", row["name"]))?;
-            assert!(s.queue[0].projectile_speed > 0.);
+            assert_eq!(
+                s.queue[0].projectile_speed,
+                row["combat"]["projectile_speed"]
+                    .as_f64()
+                    .unwrap_or_default()
+            );
             assert_eq!(s.queue[0].matches, 0);
             assert_eq!(s.queue[0].abilities, ABILITIES);
             assert_eq!(s, Settings::parse(&s.save(None)?)?);
@@ -773,8 +781,12 @@ wins = 5
     #[test]
     fn prediction_defaults_respect_explicit_speed_and_opt_out() -> Result<()> {
         let pam = "[[queue]]\nbrawler='Pam'";
-        assert_eq!(Settings::parse("")?.queue[0].projectile_speed, 0.6);
+        assert_eq!(Settings::parse("")?.queue[0].projectile_speed, 0.);
         assert_eq!(Settings::parse(pam)?.queue[0].projectile_speed, 0.688333);
+        assert_eq!(
+            Settings::parse("[[queue]]\nbrawler='Mortis'")?.queue[0].projectile_speed,
+            0.
+        );
         for speed in [0., 0.48] {
             let raw = format!("{pam}\nprojectile_speed={speed}");
             let settings = Settings::parse(&raw)?;

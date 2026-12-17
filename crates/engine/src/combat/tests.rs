@@ -227,8 +227,8 @@ fn explicit_style_aims_reach_individual_touches() -> Result<()> {
     let mut touch = SimulatedTouch::default();
     Combat::new(&settings.controls).apply(&mut touch, &d, &t, || true)?;
     assert_eq!(touch.actions[1]["aim"], json!([1., 0.]));
-    let [x, y] = settings.controls["super"];
-    assert_eq!(touch.actions[2]["swipe"][1], json!([x, y - 0.09]));
+    assert_eq!(touch.actions[2]["tap"], json!(settings.controls["super"]));
+    assert_eq!(touch.actions[2]["aim"], json!([0., -1.]));
     Ok(())
 }
 
@@ -292,8 +292,7 @@ fn thunder_frogs_script_keeps_distance_and_skips_unaimed_attacks() -> Result<()>
     };
     assert_eq!(control.apply(&mut touch, &d, &t, || true)?, "Waiting");
     assert!(touch.actions.is_empty());
-    d.script_aims = vec![Some([0., -1.])];
-    d.script_lengths = vec![Some(270.)];
+    d.script_aims = vec![Some([0., -270.])];
     assert_eq!(control.apply(&mut touch, &d, &t, || true)?, "attack");
     let [x, y] = settings.controls["attack"];
     assert_eq!(touch.actions[0]["swipe"][1], json!([x, y - 0.045]));
@@ -336,7 +335,11 @@ fn scripted_super_drags_only_with_a_target_for_spike_dynamike_and_griff() -> Res
         t.objects = &objects;
         assert_eq!(control.apply(&mut touch, &d, &t, || true)?, "super");
         let [x, y] = settings.controls["super"];
-        assert_eq!(touch.actions[0]["swipe"][1], json!([x + 0.09 * scale, y]));
+        if name == "Griff" {
+            assert_eq!(touch.actions[0]["aim"], json!([1., 0.]));
+        } else {
+            assert_eq!(touch.actions[0]["swipe"][1], json!([x + 0.09 * scale, y]));
+        }
     }
     Ok(())
 }
@@ -400,6 +403,10 @@ fn multi_stage_supers_recheck_charge_target_and_time() -> Result<()> {
         if name == "Rey" {
             assert_eq!(touch.actions.len(), 2);
             assert!(touch.actions.iter().all(|a| a.get("tap").is_some()));
+        } else if name == "Melodie" {
+            assert_eq!(touch.actions.len(), 3);
+            assert_eq!(touch.actions[0]["aim"], json!([1., 0.]));
+            assert_eq!(touch.actions[1]["aim"], json!([-1., 0.]));
         } else {
             assert_eq!(touch.actions.len(), 3);
             let x = settings.controls["super"][0];
@@ -525,11 +532,7 @@ fn aimed_gadgets_use_distance_and_skip_obstructed_casts() -> Result<()> {
         data: vec![1; 16000].into(),
         ..mask.clone()
     };
-    for (name, mode, expected) in [
-        ("Gale", "deny", 0.14),
-        ("Spike", "cover", 0.085),
-        ("Spike", "place", 0.2),
-    ] {
+    for (name, mode, expected) in [("Gale", "direction", 0.25), ("Spike", "place", 0.2)] {
         let settings = Settings::parse(&format!(
             "[[queue]]\nbrawler='{name}'\ngadget_mode='{mode}'\ngadget_range=0.25"
         ))?;
@@ -538,7 +541,7 @@ fn aimed_gadgets_use_distance_and_skip_obstructed_casts() -> Result<()> {
         t.terrain = Some(&wall);
         let d = Decision {
             target_label: Some("enemy"),
-            enemy_point: Some(objects[1].point),
+            attack_offset: Some([0.2, 0.]),
             direction: None,
             ..action()
         };
@@ -598,8 +601,7 @@ fn gadget_scripts_preserve_placement_and_respect_tap_mode() -> Result<()> {
             assert_eq!(control.apply(&mut touch, &d, &t, || true)?, "Waiting");
             assert!(touch.actions.is_empty());
         }
-        d.script_aims = vec![Some([0., -1.])];
-        d.script_lengths = vec![Some(108.)];
+        d.script_aims = vec![Some([0., -108.])];
         assert_eq!(control.apply(&mut touch, &d, &t, || true)?, "gadget");
         let start = settings.controls["gadget"];
         if mode == GadgetMode::Tap {
@@ -611,5 +613,52 @@ fn gadget_scripts_preserve_placement_and_respect_tap_mode() -> Result<()> {
     }
     assert!(Settings::parse("[[queue]]\ngadget_range=0.0").is_err());
     assert!(Settings::parse("[[queue]]\ngadget_mode='bad'").is_err());
+    Ok(())
+}
+
+#[test]
+fn attack_interval_does_not_restart_when_a_gadget_fires() -> Result<()> {
+    let settings = Settings {
+        minimum_attack_delay: 2.,
+        ..Default::default()
+    };
+    let ready = Frame::bgr(40, 40, [0, 255, 0].repeat(1600))?;
+    let dark = Frame::bgr(40, 40, vec![0; 4800])?;
+    let mut touch = SimulatedTouch::default();
+    let mut combat = Combat::new(&settings.controls);
+    for (time, frame, expected) in [
+        (1., &dark, "attack"),
+        (1.4, &ready, "gadget"),
+        (2.9, &dark, "Moving"),
+        (3.1, &dark, "attack"),
+    ] {
+        let t = Tick {
+            now: time,
+            captured_at: time,
+            ..tick(frame, &settings, &settings.queue[0])
+        };
+        assert_eq!(combat.apply(&mut touch, &action(), &t, || true)?, expected);
+    }
+    Ok(())
+}
+
+#[test]
+fn scripts_cannot_spend_abilities_or_drop_the_ball_while_carrying() -> Result<()> {
+    let settings = Settings::default();
+    let frame = Frame::bgr(40, 40, vec![0; 4800])?;
+    let t = tick(&frame, &settings, &settings.queue[0]);
+    let mut touch = SimulatedTouch::default();
+    let d = Decision {
+        holding_ball: true,
+        script_actions: Some(
+            ["super", "gadget", "hypercharge", "attack"]
+                .map(String::from)
+                .into(),
+        ),
+        ..action()
+    };
+    Combat::new(&settings.controls).apply(&mut touch, &d, &t, || true)?;
+    assert_eq!(touch.actions.len(), 1);
+    assert!(touch.actions[0].get("move").is_some());
     Ok(())
 }

@@ -14,7 +14,7 @@ const pages = [
   ["debug", msg("Debug"), Bug],
 ];
 
-export function AppSidebar({ page, navigate, toggle, background, onError }) {
+export function AppSidebar({ page, navigate, toggle, showDancer, background, onError }) {
   const [release, setRelease] = useState(null);
   useEffect(() => {
     if (background) return;
@@ -66,24 +66,8 @@ export function AppSidebar({ page, navigate, toggle, background, onError }) {
           ))}
         </SidebarMenu>
       </SidebarGroup>
-      <div className="sidebar-changelog">
-        <details>
-          <summary>{t("Changelog")}</summary>
-          <section className="sidebar-release">
-            <h2>1.1.5</h2>
-            <ul>
-              <li>More reliable trophy reads and queue stopping.</li>
-              <li>Smoother steering, target tracking, and Showdown support.</li>
-              <li>Escape from lingering damage and partially hidden zones.</li>
-              <li>Thunder Frogs throws now match the target distance.</li>
-              <li>Brawl Ball passes lead moving teammates and check for interceptions.</li>
-              <li>Look for scoring lanes when the goal is off-center.</li>
-              <li>Avoid marked damage with smooth steering on or off.</li>
-              <li>Choose how to aim each brawler’s gadget.</li>
-              <li>Localizations and fixes for clipped controls and Debug preview.</li>
-            </ul>
-          </section>
-        </details>
+      <div className="sidebar-art" aria-hidden="true">
+        {showDancer && <img src="shigure-ui-dance.gif" alt="" width="200" height="155" draggable={false} />}
       </div>
       <div className="sidebar-settings">
         {link("settings", msg("Settings"), Settings)}

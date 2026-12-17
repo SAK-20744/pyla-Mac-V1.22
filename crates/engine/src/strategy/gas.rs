@@ -45,6 +45,11 @@ pub(super) fn clearance(mask: &Terrain, w: usize, h: usize) -> Vec<u8> {
     if !connected || !field.contains(&SAFE) {
         return Vec::new();
     }
+    propagate(&mut field, w);
+    field
+}
+
+pub(super) fn propagate(field: &mut [u8], w: usize) {
     for i in 0..field.len() {
         if i >= w {
             field[i] = field[i].min(field[i - w] + 1);
@@ -61,7 +66,6 @@ pub(super) fn clearance(mask: &Terrain, w: usize, h: usize) -> Vec<u8> {
             field[i] = field[i].min(field[i + 1] + 1);
         }
     }
-    field
 }
 
 impl Grid {

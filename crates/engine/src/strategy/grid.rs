@@ -99,7 +99,6 @@ const TABLE: [Tile; 256] = {
         }
         i += 1;
     }
-    // Portal exits aren't paired in the mask. Prefer a short detour.
     table[8].cost = 5.;
     table[10].cost = 0.8;
     table[11].cost = 2.;
@@ -187,8 +186,6 @@ pub(super) struct Reduction {
 }
 
 impl Reduction {
-    // Share the same passability rules between route costs and direct steering.
-    // Keep the detector's mask intact for other brawlers and vision diagnostics.
     pub fn movement_mask(&mut self, mask: &Terrain, brawler: &str) -> Terrain {
         if !["Alli", "Angelo", "Eve", "Juju", "Shade", "Wendy"]
             .iter()

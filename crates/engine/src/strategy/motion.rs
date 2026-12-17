@@ -41,8 +41,16 @@ fn approaching([x, y]: Point, [vx, vy]: Point, range: f64) -> bool {
     if !(0.04_f64.powi(2)..=0.9_f64.powi(2)).contains(&speed2) {
         return false;
     }
-    let closest = (-(x * vx + y * vy) / speed2).clamp(0., 0.18);
-    (x + vx * closest).hypot(y + vy * closest) < range - 0.005
+    closest_distance([x, y], [vx, vy], 0.18) < range - 0.005
+}
+
+pub(super) fn closest_distance([x, y]: Point, [vx, vy]: Point, duration: f64) -> f64 {
+    let speed2 = vx * vx + vy * vy;
+    if speed2 == 0. {
+        return x.hypot(y);
+    }
+    let time = (-(x * vx + y * vy) / speed2).clamp(0., duration);
+    (x + vx * time).hypot(y + vy * time)
 }
 
 #[cfg(test)]
@@ -78,48 +86,3 @@ mod tests {
         assert!(!Approach::update(last, [-0.34, 0.], 0.5, 0.33).retreating);
     }
 }
-
-#[derive(Clone, Copy)]
-pub(super) struct Body {
-    pub position: Point,
-    pub velocity: Point,
-    pub radius: f64,
-}
-
-impl Body {
-    pub fn advance(self, dt: f64) -> Self {
-        let [x, y] = self.position;
-        let [vx, vy] = self.velocity;
-        Self {
-            position: [x + vx * dt, y + vy * dt],
-            ..self
-        }
-    }
-
-    fn separation(self, other: Self) -> f64 {
-        let [x, y] = self.position;
-        norm([x - other.position[0], y - other.position[1]]) - self.radius - other.radius
-    }
-
-    // Minimize squared separation over the closed interval. This also catches
-    // brief crossings between the Python simulator's sample times.
-    pub(super) fn minimum_clearance(self, other: Self, duration: f64) -> f64 {
-        let [x, y] = self.position;
-        let [vx, vy] = self.velocity;
-        let dx = x - other.position[0];
-        let dy = y - other.position[1];
-        let ux = vx - other.velocity[0];
-        let uy = vy - other.velocity[1];
-        let speed2 = ux * ux + uy * uy;
-        let t = if speed2 > 0. {
-            (-(dx * ux + dy * uy) / speed2).clamp(0., duration)
-        } else {
-            0.
-        };
-        self.advance(t).separation(other.advance(t))
-    }
-}
-
-// Only anticipate a retreat when two observations agree on a nearby enemy.
-// Relative offsets cancel common camera translation. A jump to another actor
-// or a long gap in detection must not be interpreted as a charge.

@@ -1,15 +1,9 @@
 use super::{Cell, Grid, Path, Planner, Point, Route, Scene, Tick, relative};
 use std::sync::Arc;
 
-// Score only live pickup routes. The static planner stays available for
-// retreat, gas and combat, without stale enemy penalties on the next frame.
-pub(super) fn enabled(tick: &Tick) -> bool {
-    tick.mode.showdown()
+fn enabled(tick: &Tick) -> bool {
+    tick.mode == super::Mode::TeamShowdown
         && matches!(tick.entry.style.as_str(), "balanced" | "support")
-        && matches!(
-            tick.settings.game_mode.as_str(),
-            crate::settings::DUO | crate::settings::TRIO
-        )
 }
 
 fn exposure(grid: &mut Grid, scene: &Scene, enemy: Point, radius: f64) {
@@ -29,7 +23,6 @@ fn exposure(grid: &mut Grid, scene: &Scene, enemy: Point, radius: f64) {
             if d2 >= limit || !scene.mask.clear(enemy, p, false) {
                 continue;
             }
-            // Don't cross directly through a defender to get a pickup.
             if d2 < limit * 0.25 {
                 grid.costs[index] = 0.;
             } else {
@@ -40,60 +33,84 @@ fn exposure(grid: &mut Grid, scene: &Scene, enemy: Point, radius: f64) {
     }
 }
 
-pub(super) fn route(
-    scene: &Scene,
-    tick: &Tick,
-    base: &Arc<Grid>,
-    origin: Cell,
-    mut goals: Vec<Cell>,
-) -> (Path, Arc<Grid>) {
-    let mut field = base.clone();
-    let danger = if tick.entry.retreat_range > 0. {
-        tick.entry.retreat_range
-    } else {
-        tick.entry.reach * 0.45
-    };
-    let enemies = scene.objects.iter().filter(|o| o.label == "enemy");
-    for enemy in enemies.take(12) {
-        exposure(Arc::make_mut(&mut field), scene, enemy.point, danger);
+pub(super) struct Routes {
+    source: Arc<Grid>,
+    enemies: Vec<Cell>,
+    radius: f64,
+    planner: Planner,
+}
+
+fn exposed(scene: &Scene, grid: &Grid, path: &[Cell], radius: f64) -> bool {
+    let [mut left, mut top] = scene.player.point;
+    let [mut right, mut bottom] = [left, top];
+    for &cell in path {
+        let [x, y] = grid.center(cell);
+        left = left.min(x);
+        top = top.min(y);
+        right = right.max(x);
+        bottom = bottom.max(y);
     }
-    goals.retain(|&p| field.safe_ground(p));
-    let mut planner = Planner::new(field.clone());
-    let mut best = Path::default();
-    let mut lowest = f32::INFINITY;
-    goals.sort_by_key(|&[x, y]| x.abs_diff(origin[0]).pow(2) + y.abs_diff(origin[1]).pow(2));
-    for &goal in goals.iter().take(4) {
-        let path = planner.find(origin, Route::Nearest(vec![goal]));
-        if path.last() != Some(&goal) {
-            continue;
+    let margin = radius + 1.5 / grid.h as f64;
+    scene.objects.iter().any(|o| {
+        if o.label != "enemy" {
+            return false;
         }
-        let mut cost = 0.;
-        for pair in path.windows(2) {
-            let [x, y] = pair[0];
-            let [a, b] = pair[1];
-            let step = if x != a && y != b {
-                std::f32::consts::SQRT_2
-            } else {
-                1.
-            };
-            cost += step * field.cost(pair[1]);
+        let [x, y] = o.point;
+        let dx = (x - x.clamp(left, right)) * scene.ratio;
+        let dy = y - y.clamp(top, bottom);
+        dx * dx + dy * dy < margin * margin || scene.distance(o.point) < radius + 0.075
+    })
+}
+
+impl Routes {
+    pub fn find(
+        cache: &mut Option<Self>,
+        scene: &Scene,
+        tick: &Tick,
+        planner: &mut Planner,
+        origin: Cell,
+        mut goals: Vec<Cell>,
+    ) -> (Path, Option<Arc<Grid>>) {
+        if !enabled(tick) || !scene.objects.iter().any(|o| o.label == "enemy") {
+            return (planner.find(origin, Route::Nearest(goals)), None);
         }
-        let nearby = goals
-            .iter()
-            .filter(|&&p| {
-                p != goal
-                    && p[0].abs_diff(goal[0]) + p[1].abs_diff(goal[1]) <= 4
-                    && scene.mask.clear(field.center(goal), field.center(p), true)
+        goals.retain(|&p| planner.grid.safe_ground(p));
+        if goals.is_empty() {
+            return (Path::default(), None);
+        }
+        let radius = tick.entry.safe_range();
+        let enemies = || scene.objects.iter().filter(|o| o.label == "enemy").take(12);
+        let base = planner.grid.clone();
+        let cells = || enemies().map(|o| base.cell(o.point));
+        let routes = if let Some(last) = cache
+            && Arc::ptr_eq(&last.source, &base)
+            && last.radius == radius
+            && last.enemies.iter().copied().eq(cells())
+        {
+            last
+        } else {
+            let path = planner.find(origin, Route::Nearest(goals.clone()));
+            if path.is_empty() || !exposed(scene, &base, &path, radius) {
+                return (path, None);
+            }
+            let mut field = base.as_ref().clone();
+            for enemy in enemies() {
+                exposure(&mut field, scene, enemy.point, radius);
+            }
+            cache.insert(Self {
+                source: base.clone(),
+                enemies: cells().collect(),
+                radius,
+                planner: Planner::new(field.into()),
             })
-            .take(2)
-            .count();
-        cost /= 1. + 0.18 * nearby as f32;
-        if cost < lowest {
-            best = path;
-            lowest = cost;
-        }
+        };
+        let planner = &mut routes.planner;
+        goals.retain(|&p| planner.grid.safe_ground(p));
+        (
+            planner.find(origin, Route::Nearest(goals)),
+            Some(planner.grid.clone()),
+        )
     }
-    (best, field)
 }
 
 #[cfg(test)]

@@ -1,5 +1,3 @@
-// Only numeric queries cross the script boundary. The existing planner owns
-// the terrain and route cache, so scripts don't need a second copy of the grid.
 use super::{Planner, Route, Scene, Tick, gas, steering, step, unit};
 use anyhow::{Result, ensure};
 use serde_json::{Value, json};
@@ -30,16 +28,33 @@ pub(super) fn query(
     let limit = if margin < 0. {
         gas::MARGIN
     } else {
-        (margin * 54. * grid.h as f64 / 1080.).ceil() as u8
+        (margin * grid.h as f64 / 20.).floor() as u8
     };
-    let safe = |p| grid.clearance.is_empty() || grid.gas_distance(p) > limit;
+    let mut extended;
+    let distances = if limit >= gas::SAFE && !grid.clearance.is_empty() {
+        extended = grid
+            .clearance
+            .iter()
+            .map(|&v| if v == 0 { 0 } else { limit + 1 })
+            .collect::<Vec<_>>();
+        gas::propagate(&mut extended, grid.w);
+        &extended
+    } else {
+        &grid.clearance
+    };
+    let safe = |p| distances.is_empty() || distances[grid.index(p)] > limit;
     match op {
         3. => {
             return Ok(json!(
-                inside && grid.cost(cell) > 0. && grid.cost(cell) < 3. && safe(cell)
+                inside
+                    && grid.cost(cell) > 0.
+                    && grid.cost(cell) < 3.
+                    && safe(cell)
+                    && !super::damage::marked(scene, goal)
             ));
         }
         4. => {
+            ensure!((0.0..=100.0).contains(&sx), "Invalid gas search distance");
             let mut distances = json!({});
             for (name, dx, dy) in [
                 ("left", -1, 0),
@@ -50,7 +65,11 @@ pub(super) fn query(
                 let mut p = cell;
                 let mut distance = None;
                 for i in 0..=grid.w.max(grid.h) {
-                    if p[0] >= grid.w || p[1] >= grid.h {
+                    if !inside
+                        || p[0] >= grid.w
+                        || p[1] >= grid.h
+                        || i as f64 * 20. > sx * grid.h as f64
+                    {
                         break;
                     }
                     if grid.gas_distance(p) == 0 {
@@ -59,7 +78,7 @@ pub(super) fn query(
                     }
                     p = [p[0].wrapping_add_signed(dx), p[1].wrapping_add_signed(dy)];
                 }
-                distances[name] = json!(distance.filter(|d| *d <= sx));
+                distances[name] = json!(distance);
             }
             return Ok(
                 json!({"in_gas":inside.then(||grid.gas_distance(cell)==0),"distances":distances}),
@@ -69,6 +88,28 @@ pub(super) fn query(
         0. | 1. | 2. => (),
         _ => anyhow::bail!("Unknown navigation query"),
     }
+    if !start.iter().all(|v| (0.0..1.0).contains(v)) {
+        return Ok(Value::Null);
+    }
+    let mut alternate;
+    let planner = if limit > gas::MARGIN && !distances.is_empty() {
+        let mut adjusted = (*grid).clone();
+        for (i, &distance) in distances.iter().enumerate() {
+            if op == 2. {
+                adjusted.clearance[i] = if distance > limit {
+                    gas::SAFE
+                } else {
+                    distance.min(gas::MARGIN)
+                };
+            } else if distance <= limit {
+                adjusted.costs[i] = 0.;
+            }
+        }
+        alternate = Planner::new(adjusted.into());
+        &mut alternate
+    } else {
+        planner
+    };
     let route = if op == 2. {
         Route::ClearGas
     } else {
@@ -79,7 +120,7 @@ pub(super) fn query(
         }
     };
     let path = planner.find(origin, route);
-    if path.is_empty() || !safe(*path.last().unwrap()) {
+    if path.last().is_none_or(|&p| !safe(p)) {
         return Ok(Value::Null);
     }
     if op == 1. {
@@ -91,19 +132,88 @@ pub(super) fn query(
             })
             .collect();
         points[0] = [sx, sy];
-        if path.last() == Some(&cell) && points.len() > 1 {
-            if inside {
-                *points.last_mut().unwrap() = [x, y];
-            } else {
+        if inside && path.last() == Some(&cell) && !super::damage::marked(scene, goal) {
+            if points.len() == 1 && [sx, sy] != [x, y] {
                 points.push([x, y]);
+            } else {
+                *points.last_mut().unwrap() = [x, y];
             }
         }
         return Ok(json!(points));
     }
     let dir = if tick.settings.smooth_movement && op == 0. {
-        steering::direction(&grid, scene, &path, Some(goal))
+        steering::direction(&planner.grid, scene, &path, inside.then_some(goal))
     } else {
         step(&path).and_then(unit)
     };
     Ok(json!(dir.map(|[x, y]| [100. * x, 100. * y])))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        frame::Frame,
+        settings::Settings,
+        strategy::{Mode, Reduction},
+        vision::{Detection, GAS, Terrain},
+    };
+
+    #[test]
+    fn script_routes_respect_custom_gas_clearance_without_changing_the_shared_grid() -> Result<()> {
+        let terrain = Terrain {
+            w: 80,
+            h: 40,
+            data: (0..3200)
+                .map(|i| if i % 80 < 5 { GAS } else { 0 })
+                .collect::<Vec<_>>()
+                .into(),
+        };
+        let settings = Settings::default();
+        let grid = Reduction::default().grid(&terrain, 2., true);
+        let mut planner = Planner::new(grid.clone());
+        let player = Detection {
+            label: "player",
+            score: 1.,
+            point: grid.center([10, 20]),
+            bounds: [0.; 4],
+        };
+        let frame = Frame::bgr(160, 80, vec![0; 160 * 80 * 3])?;
+        let tick = Tick {
+            frame: &frame,
+            objects: &[player],
+            terrain: Some(&terrain),
+            entry: &settings.queue[0],
+            settings: &settings,
+            now: 1.,
+            captured_at: 1.,
+            mode: Mode::Showdown,
+        };
+        let scene = Scene {
+            player: &player,
+            objects: tick.objects,
+            mask: &terrain,
+            ratio: frame.ratio(),
+        };
+        let mut ask = |args| query(&mut planner, &scene, &tick, args);
+        let x = 10.5 * 27.;
+        let y = 20.5 * 27.;
+        assert_eq!(ask([3., x, y, x, y, -1.])?, true);
+        assert_eq!(ask([3., x, y, x, y, 4.])?, false);
+        assert_eq!(ask([3., x + 81., y, x, y, 4.])?, true);
+        assert_eq!(ask([4., x, y, 5., 0., -1.])?["distances"]["left"], 3.);
+        let escape = ask([2., x, y, x, y, 4.])?;
+        assert!(escape[0].as_f64().unwrap() > 0.);
+        assert!(ask([2., x, y, x, y, -1.])?.is_null());
+        assert_eq!(
+            ask([1., x + 1., y, x, y, -1.])?,
+            json!([[x, y], [x + 1., y]])
+        );
+        assert_eq!(ask([3., -1., y, x, y, -1.])?, false);
+        assert!(ask([0., x, y, -1., y, -1.])?.is_null());
+        assert!(ask([0., x, y, x, y, 1e6]).is_err());
+        assert!(ask([0., f64::NAN, y, x, y, -1.]).is_err());
+        assert!(std::sync::Arc::ptr_eq(&planner.grid, &grid));
+        Ok(())
+    }
 }

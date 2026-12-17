@@ -1196,36 +1196,19 @@ input::-webkit-outer-spin-button,
 input::-webkit-search-cancel-button {
   appearance: none;
 }
-.sidebar-changelog {
+.sidebar-art {
+  position: relative;
   flex: 1;
   min-height: 0;
-  overflow: auto;
-  padding: 8px 10px;
+  pointer-events: none;
 }
-.sidebar-changelog summary {
-  cursor: pointer;
-  padding: 6px;
-  color: var(--sidebar-foreground);
-  font-size: 13px;
-}
-.sidebar-release {
-  padding: 0 6px 6px;
-  font-size: 12px;
-  line-height: 1.45;
-  overflow-wrap: anywhere;
-}
-.sidebar-release h2 {
-  margin: 0 0 4px;
-  font-size: inherit;
-  font-weight: 650;
-}
-.sidebar-release ul {
-  margin: 0;
-  padding-inline-start: 14px;
-  list-style: disc;
-}
-.sidebar-release li + li {
-  margin-top: 4px;
+.sidebar-art img {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  max-width: 90%;
+  max-height: 100%;
+  object-fit: contain;
 }
 .sidebar-settings {
   display: flex;

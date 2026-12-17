@@ -1,7 +1,7 @@
 name: Build and test
 on:
   push:
-    branches-ignore: [macos-desktop]
+    branches: ['**']
   pull_request:
 
 permissions:
@@ -15,18 +15,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Apple Silicon has its own test/package workflow on main.
-        os: ${{ fromJSON(github.event_name == 'push' && github.ref == 'refs/heads/main' && '["windows-2025","macos-15-intel"]' || '["windows-2025","macos-15-intel","macos-15"]') }}
+        os: [windows-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-      - if: runner.os == 'macOS'
-        run: test "$(uname -m)" = "${{ matrix.os == 'macos-15-intel' && 'x86_64' || 'arm64' }}"
-      - if: runner.os == 'Windows'
-        run: |
-          if ([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString() -ne 'X64') { throw "Expected Windows x64" }
       - uses: actions/setup-node@v6
         with:
           node-version: '24'
@@ -38,40 +30,33 @@ jobs:
         with:
           msystem: UCRT64
           install: mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-zlib
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with:
-          key: ${{ runner.os }}-${{ runner.arch }}
-      - if: runner.os == 'macOS'
-        run: command -v nasm || brew install nasm
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev librsvg2-dev patchelf libayatana-appindicator3-dev build-essential curl file libssl-dev libxdo-dev libclang-dev nasm xvfb xauth
       - run: npm ci --prefix desktop
-      - run: cargo xtask test
+      - if: runner.os == 'Linux'
+        run: xvfb-run -a cargo xtask test
+      - if: runner.os == 'Windows'
         env:
           MSYS2_ROOT: ${{ steps.msys2.outputs.msys2-location }}
-      - name: Package and verify native desktop ZIP
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: cargo xtask test
+      - name: Package Windows
+        id: windows
+        if: runner.os == 'Windows' && github.event_name == 'push' && github.ref == 'refs/heads/main'
         env:
           MSYS2_ROOT: ${{ steps.msys2.outputs.msys2-location }}
         run: cargo xtask package
-      - name: Verify packaged Windows executable
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && runner.os == 'Windows'
-        shell: python
-        run: |
-          import struct, zipfile
-          with zipfile.ZipFile('dist/Alyp-windows-x64.zip') as archive:
-              app = archive.read('Alyp/Alyp.exe')
-          offset = struct.unpack_from('<I', app, 60)[0]
-          if app[:2] != b'MZ' or app[offset:offset+6] != b'PE\x00\x00\x64\x86':
-              raise SystemExit('Expected an AMD64 Windows executable')
-      - name: Verify packaged Intel Mac executable
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && runner.os == 'macOS'
-        run: |
-          ditto -x -k dist/Alyp-macos-x86_64.zip "$RUNNER_TEMP/upgrade"
-          test "$(lipo -archs "$RUNNER_TEMP/upgrade/Alyp.app/Contents/MacOS/Alyp")" = x86_64
-      - uses: actions/upload-artifact@v6
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+      - if: steps.windows.outcome == 'success'
+        uses: actions/upload-artifact@v6
         with:
-          name: Alyp-${{ runner.os == 'Windows' && 'windows-x64' || 'macos-x86_64' }}
-          path: dist/Alyp-${{ runner.os == 'Windows' && 'windows-x64' || 'macos-x86_64' }}.zip
+          name: Alyp-windows-x64
+          path: dist/Alyp-windows-x64.zip
           if-no-files-found: error
           compression-level: 0
-          overwrite: true
+          retention-days: 7
+
+  macos:
+    uses: ./.github/workflows/macos.yml
+    with:
+      check_only: ${{ github.event_name != 'push' || (github.ref != 'refs/heads/main' && github.ref != 'refs/heads/macos-desktop') }}

@@ -1,5 +1,8 @@
-use super::{Point, Result, Tick, Touch, aimed_super, hud};
-use crate::{settings::brawler_key, strategy::super_offset};
+use super::{Point, Result, Tick, Touch, drag_end, hud};
+use crate::{
+    settings::brawler_key,
+    strategy::{safe_landing, super_offset},
+};
 
 #[derive(Default, Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Kind {
@@ -75,9 +78,9 @@ impl Supers {
                 .iter()
                 .any(|n| self.name.trim().eq_ignore_ascii_case(n))
         {
-            let aim = crate::strategy::support_super(t);
-            if aim.is_some() || !self.name.trim().eq_ignore_ascii_case("Byron") {
-                return aim;
+            let heal = crate::strategy::support_super(t);
+            if heal.is_some() || self.kind == Kind::Support {
+                return heal;
             }
         }
         let offset = super_offset(
@@ -92,8 +95,8 @@ impl Supers {
         let dir = offset.map(|v| v / distance);
         match self.kind {
             Kind::Place | Kind::Frogs => Some(offset.map(|v| v / range)),
-            Kind::Escape => Some(dir.map(|v| -v)),
-            Kind::Deploy => Some(dir.map(|v| -0.32 * v)),
+            Kind::Escape => safe_landing(t, dir.map(|v| -v)),
+            Kind::Deploy => safe_landing(t, dir.map(|v| -0.32 * v)),
             Kind::Support => {
                 let player = crate::strategy::player(t.objects)?;
                 t.objects
@@ -103,7 +106,10 @@ impl Supers {
                         let dx = (o.point[0] - player.point[0]) * t.frame.ratio();
                         let dy = o.point[1] - player.point[1];
                         let d = dx.hypot(dy);
-                        (d > 0.001 && d <= range).then_some((d, [dx / d, dy / d]))
+                        (d > 0.001
+                            && d <= range
+                            && t.terrain?.super_clear(player.point, o.point, t.entry))
+                        .then(|| (d, [dx / d, dy / d]))
                     })
                     .min_by(|a, b| a.0.total_cmp(&b.0))
                     .map(|(_, p)| p)
@@ -115,8 +121,6 @@ impl Supers {
 
     pub fn scripted(&self, t: &Tick, dir: Option<Point>, length: Option<f64>) -> Option<Point> {
         if let Some(dir) = dir {
-            // An explicit script target uses 1080-high coordinates. Unit vectors
-            // carry direction only, so their distance cannot be checked here.
             if let Some(distance) = length.filter(|v| *v > 1.)
                 && let Some(mask) = t.terrain
                 && let Some(player) = crate::strategy::player(t.objects)
@@ -126,19 +130,38 @@ impl Supers {
                 let [x, y] = player.point;
                 let end = [x + dir[0] * d / t.frame.ratio(), y + dir[1] * d];
                 if !mask.super_clear(player.point, end, t.entry) {
-                    return self.aim(t);
+                    return None;
                 }
             }
             if matches!(self.kind, Kind::Place | Kind::Deploy | Kind::Frogs)
                 && let Some(length) = length.filter(|v| *v > 1.)
             {
                 let scale = (length / (t.entry.super_reach * 1080.)).min(1.);
-                return Some(dir.map(|v| v * scale));
+                let aim = dir.map(|v| v * scale);
+                return if self.kind == Kind::Deploy {
+                    safe_landing(t, aim)
+                } else {
+                    Some(aim)
+                };
             }
             return Some(dir);
         }
         self.aim(t)
             .or_else(|| matches!(self.kind, Kind::Legacy | Kind::SelfCast).then_some([0., 0.]))
+    }
+
+    fn send(&self, touch: &mut dyn Touch, start: Point, t: &Tick, aim: Point) -> Result<bool> {
+        if matches!(self.kind, Kind::SelfCast | Kind::Rey) || aim == [0., 0.] {
+            touch.tap(start, None)?;
+        } else if matches!(self.kind, Kind::Place | Kind::Deploy | Kind::Frogs) {
+            let Some(end) = drag_end(start, aim, t.frame.ratio()) else {
+                return Ok(false);
+            };
+            touch.swipe(start, end, 72)?;
+        } else {
+            touch.tap(start, Some(aim))?;
+        }
+        Ok(true)
     }
 
     pub fn cast(
@@ -147,19 +170,16 @@ impl Supers {
         start: Point,
         t: &Tick,
         aim: Point,
-    ) -> Result<()> {
-        if matches!(self.kind, Kind::SelfCast | Kind::Rey) || aim == [0., 0.] {
-            touch.tap(start, None)?;
-        } else {
-            aimed_super(touch, start, aim, t.frame.ratio())?;
+    ) -> Result<bool> {
+        if !self.send(touch, start, t, aim)? {
+            return Ok(false);
         }
         if matches!(self.kind, Kind::Rey | Kind::Frogs | Kind::Melodie) {
             self.sequence = Some((t.now, 1));
         }
-        Ok(())
+        Ok(true)
     }
 
-    // A fresh frame, a charged control and a new target check are required for each jump.
     pub fn follow(
         &mut self,
         touch: &mut dyn Touch,
@@ -180,7 +200,6 @@ impl Supers {
                 self.reset();
                 return Ok(None);
             }
-            // Preserve marking time. Only release early for a visible target nearing max range.
             if elapsed >= 1.5
                 && t.captured_at > at
                 && hud::charged(t.frame, start, [17, 35])
@@ -210,7 +229,9 @@ impl Supers {
         let Some(aim) = self.aim(t) else {
             return Ok(None);
         };
-        aimed_super(touch, start, aim, t.frame.ratio())?;
+        if !self.send(touch, start, t, aim)? {
+            return Ok(None);
+        }
         self.sequence = (count < 2).then_some((t.now, count + 1));
         Ok(Some("super"))
     }

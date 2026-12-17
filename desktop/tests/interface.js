@@ -44,6 +44,30 @@ async (session) => {
       "Misaligned heading in " + heading.textContent);
     check(body.width > bounds.width - 64, "Unused space in " + heading.textContent);
   };
+  const checkCombatEditor = async () => {
+    const mode = '.queue-editor [aria-label="Gadget aiming"]';
+    const gadget = '.queue-editor [role="checkbox"][aria-label="Gadget"]';
+    const range = () => byName(".queue-editor label", "Gadget range")?.querySelector("input");
+    const target = () => find("#queue-target-1").textContent;
+    const goal = target();
+    find("#queue-entry-1").click();
+    await until(() => find(".queue-editor"), "Cannot edit Jessie");
+    byName(".queue-editor button", "Combat settings").click();
+    await until(() => find(mode)?.offsetHeight, "Missing gadget settings");
+    check(find(mode).textContent.trim() === "Automatic" && !range(), "Wrong gadget defaults");
+    await choose(mode, "Place at target");
+    await until(range, "Missing placement range");
+    fill(range(), "0.38");
+    find(gadget).click();
+    await until(() => !find(mode) && !range(), "Disabled gadget still has controls");
+    find(gadget).click();
+    await until(() => range()?.value === "0.38", "Re-enabling lost the gadget range");
+    byName(".queue-editor button", "Use brawler defaults").click();
+    await until(() => find(mode)?.textContent.trim() === "Automatic" && !range(), "Gadget did not reset");
+    check(target() === goal, "Resetting combat changed the queue target");
+    find("#queue-entry-1").click();
+    await until(() => !find(".queue-editor"), "Cannot close combat editor");
+  };
   const checkEmptyQueue = async (navigate) => {
     const clear = byName(".queue-dock button", "Clear queue");
     const cancel = () => byName(".confirm-dialog button", "Cancel");
@@ -406,6 +430,7 @@ async (session) => {
       pages.push(await navigate(button.textContent.trim()));
     }
     if (init.displayName) {
+      check(!init.sidebarDancer && !find(".sidebar-art img"), "Sidebar preference not restored");
       check(init.theme === "ocean" && document.documentElement.dataset.palette === "ocean", "Theme not restored");
       check(init.profile?.includes("support"), "Playstyle not restored");
       await checkHistory(navigate);
@@ -460,6 +485,7 @@ async (session) => {
     if (!session) byName(".push-preview button", "Replace current queue").click();
     await until(() => find(".push-status"), "Queue not restored");
     await navigate("Brawlers");
+    if (!session) await checkCombatEditor();
     const save = byName("button", "Save");
     check(save, "Missing save button");
     save.click();
@@ -475,13 +501,12 @@ async (session) => {
     await checkCalibration(navigate, api, session ? "wide" : init.displayName ? "compact" : "normal");
     await appearance();
     if (init.displayName) await checkLanguages(api, false);
-    const changelog = find(".sidebar-changelog details");
-    check(changelog && !changelog.open, "Changelog should start collapsed");
-    changelog.querySelector("summary").click();
-    await until(() => changelog.open && find(".sidebar-release li"), "Changelog did not open");
-    check(find(".sidebar-release li").textContent.includes("trophy"), "Changelog is missing release notes");
-    changelog.querySelector("summary").click();
-    await until(() => !changelog.open, "Changelog did not close");
+    const dancer = () => find(".personalization-card [role=checkbox]:not([data-disabled])");
+    await until(dancer, "Dancer option unavailable");
+    check(dancer().getAttribute("aria-checked") === String(init.sidebarDancer), "Wrong initial dancer preference");
+    if (init.sidebarDancer) dancer().click();
+    await until(() => dancer()?.getAttribute("aria-checked") === "false" && !find(".sidebar-art img"), "Dancer not disabled");
+    check((await api("init")).sidebarDancer === false, "Dancer preference not saved");
     const options = [...document.querySelectorAll(".theme-choice")].map((item) => item.dataset.theme);
     check(options.length === 9, "Unexpected theme count");
     for (const theme of options.filter((item) => item !== "ocean").concat("ocean")) {

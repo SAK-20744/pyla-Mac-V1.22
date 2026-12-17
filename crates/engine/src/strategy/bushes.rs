@@ -1,4 +1,3 @@
-// Track only the last observed cover. Hidden opponents are never detections.
 use super::{Point, Scene, Terrain, norm, perception::Track};
 
 #[derive(Default)]
@@ -32,10 +31,9 @@ impl Memory {
         now: f64,
     ) {
         let reappeared = |[x, y]: Point| {
-            visible.iter().any(|t| {
-                !previous.iter().any(|old| old.id == t.id)
-                    && norm([t.pos[0] - x, t.pos[1] - y]) < 0.085
-            })
+            visible
+                .iter()
+                .any(|t| t.hits == 1 && norm([t.pos[0] - x, t.pos[1] - y]) < 0.085)
         };
         let in_cover = |p| covered(scene.mask, scene.ratio, p);
         self.0.retain_mut(|s| {
@@ -45,14 +43,17 @@ impl Memory {
             if in_cover(*p) {
                 s.cover_seen = now;
             }
-            now < s.expires && now - s.cover_seen <= 0.22 && !reappeared(*p)
+            (0.0..scene.ratio).contains(&p[0])
+                && (0.0..1.0).contains(&p[1])
+                && now < s.expires
+                && now - s.cover_seen <= 0.22
+                && !reappeared(*p)
         });
         for t in previous {
             if t.hits < 2 || visible.iter().any(|v| v.id == t.id) {
                 continue;
             }
             let last = [t.pos[0] + pan[0], t.pos[1] + pan[1]];
-            // Allow one short step across the edge where detection cuts out.
             let horizon = dt.min(0.075);
             let next = [
                 last[0] + horizon * t.velocity[0],

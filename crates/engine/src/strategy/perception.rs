@@ -1,20 +1,18 @@
-// All positions use screen heights, with x scaled by the aspect ratio.
 use super::{Grid, Point, Scene, Tick, norm, steering, unit};
 use crate::frame::Frame;
 
 #[derive(Default)]
 pub(super) struct Perception {
-    last: Option<(Frame, f64)>,
+    last: Option<(f64, usize, usize)>,
+    previous_frame: Option<Frame>,
+    scratch: Vec<Track>,
     pub camera: Point,
-    pub frame_pan: Point,
     pub enemies: Vec<Track>,
     pub allies: Vec<Track>,
     pub bushes: super::bushes::Memory,
     pub shots: Vec<Track>,
     next: u64,
     pub health: Option<f64>,
-    previous_player: Option<Point>,
-    pub pace: Option<f64>,
     pub ammo: Option<u8>,
 }
 #[derive(Clone, Copy)]
@@ -28,8 +26,6 @@ fn delta(a: Point, b: Point) -> Point {
     [a[0] - b[0], a[1] - b[1]]
 }
 
-// Robust translation search on a sparse central lattice. Reject low texture,
-// repeated patterns and abrupt cuts instead of inventing camera movement.
 fn shift(old: &Frame, new: &Frame) -> Point {
     let (w, h) = (old.w, old.h);
     if w < 96 || h < 80 {
@@ -82,18 +78,21 @@ fn shift(old: &Frame, new: &Frame) -> Point {
 
 fn associate(
     previous: &[Track],
+    tracks: &mut Vec<Track>,
     points: impl Iterator<Item = Point>,
     next: &mut u64,
     pan: Point,
     dt: f64,
     fast: bool,
-) -> Vec<Track> {
-    let mut tracks = Vec::<Track>::new();
+) {
+    tracks.clear();
+    let mut used = 0u32;
     for pos in points.take(32) {
         let candidate = previous
             .iter()
-            .filter(|t| !tracks.iter().any(|n| n.id == t.id))
-            .filter_map(|t| {
+            .enumerate()
+            .filter(|(index, _)| used & (1 << index) == 0)
+            .filter_map(|(index, t)| {
                 let movement = delta(delta(pos, t.pos), pan);
                 let speed = if fast { 1.9 } else { 0.55 };
                 if dt <= 0. || norm(movement) > speed * dt + 0.005 {
@@ -103,10 +102,12 @@ fn associate(
                 if fast && t.hits >= 2 && residual > 0.018 + dt * 0.25 {
                     return None;
                 }
-                Some((residual, t, movement))
+                Some((residual, index, movement))
             })
             .min_by(|a, b| a.0.total_cmp(&b.0));
-        tracks.push(if let Some((_, t, d)) = candidate {
+        tracks.push(if let Some((_, index, d)) = candidate {
+            used |= 1 << index;
+            let t = previous[index];
             let alpha = if t.hits < 2 { 1. } else { 0.55 };
             let velocity =
                 std::array::from_fn(|i| t.velocity[i] * (1. - alpha) + alpha * d[i] / dt);
@@ -126,13 +127,6 @@ fn associate(
             }
         });
     }
-    tracks
-}
-
-// A team-colored strip and a dark empty segment, bounded by dark edges.
-// Require agreement on multiple rows to avoid reading a name or a bush.
-pub(super) fn health(f: &Frame, p: Point) -> Option<f64> {
-    badge(f, p, "player").map(|b| b.0)
 }
 
 pub(super) fn player_readings(f: &Frame, player: Point) -> (Option<f64>, Option<u8>) {
@@ -147,7 +141,6 @@ pub(super) fn badge(f: &Frame, [px, py]: Point, label: &str) -> Option<(f64, Opt
     if span < 12 || x < span || x.saturating_add(span) >= f.w {
         return None;
     }
-    // Resampling blends the borders with neighboring pixels.
     let edge = (f.h / 350).max(1);
     let mut prev = None;
     let mut candidate: Option<(f64, Option<u8>)> = None;
@@ -185,8 +178,6 @@ pub(super) fn badge(f: &Frame, [px, py]: Point, label: &str) -> Option<(f64, Opt
             && usize::abs_diff(start, left) <= edge
             && f64::abs(a - b) < 0.05
         {
-            // Separate bars in the same search window cannot safely be
-            // assigned to a single actor. Ignore the ambiguous observation.
             if last_row.is_some_and(|r| row > r + edge + 1) {
                 return None;
             }
@@ -196,8 +187,6 @@ pub(super) fn badge(f: &Frame, [px, py]: Point, label: &str) -> Option<(f64, Opt
                     .filter_map(|dy| slots(f, row + dy, left, width))
                     .max()
             } else if label == "teammate" {
-                // An empty strip is indistinguishable from the background.
-                // Require positive slot evidence on adjacent rows.
                 (width / 10..width / 4).find_map(|dy| {
                     let n = slots(f, row + dy, left, width)?;
                     (n > 0 && slots(f, row + dy + 1, left, width) == Some(n)).then_some(n)
@@ -219,8 +208,6 @@ pub(super) fn badge(f: &Frame, [px, py]: Point, label: &str) -> Option<(f64, Opt
     candidate
 }
 
-// Orange ready slots and dark blue unused slots under the local HP strip.
-// Unrecognized colors, damage flashes and partial occlusions are unknown.
 fn slots(f: &Frame, y: usize, left: usize, width: usize) -> Option<u8> {
     if y >= f.h {
         return None;
@@ -239,9 +226,6 @@ fn slots(f: &Frame, y: usize, left: usize, width: usize) -> Option<u8> {
     Some(ready as u8)
 }
 
-// Experimental compact red highlights only. Tracking rejects stationary HUD,
-// large patches and single-frame flashes. No claim of team classification
-// for alternate palettes, lobbed attacks or hidden shots.
 fn highlights(f: &Frame, [px, py]: Point) -> Vec<Point> {
     let h = f.h as f64;
     let step = (f.h / 200).max(1);
@@ -277,57 +261,61 @@ fn highlights(f: &Frame, [px, py]: Point) -> Vec<Point> {
 }
 
 impl Perception {
+    pub fn observe(&mut self, tick: &Tick, scene: &Scene, holding: bool, remember: bool) {
+        let tracking = holding
+            || tick.entry.style.starts_with("pyla:")
+            || tick.settings.read_badges
+            || tick.settings.projectile_dodge
+            || tick.tracked_aim()
+            || (remember
+                && (self.bushes.active()
+                    || !self.enemies.is_empty()
+                    || scene.objects.iter().any(|o| o.label == "enemy")));
+        if tracking {
+            self.update(tick, scene, holding);
+        } else {
+            self.reset();
+        }
+    }
+
     pub fn reset(&mut self) {
+        if self.last.is_none() {
+            return;
+        }
         *self = Self {
             next: self.next,
             ..Default::default()
         };
     }
 
-    pub fn update(&mut self, tick: &Tick, scene: &Scene, ball_carrier: bool) {
+    fn update(&mut self, tick: &Tick, scene: &Scene, ball_carrier: bool) {
         let f = tick.frame;
         let stamp = tick.captured_at;
         let mut dt = 0.;
         let mut pan = [0.; 2];
-        if let Some((old, t)) = &self.last
-            && old.w == f.w
-            && old.h == f.h
+        if let Some((t, w, h)) = self.last
+            && w == f.w
+            && h == f.h
             && (0.005..=0.25).contains(&(stamp - t))
         {
             dt = stamp - t;
-            if tick.settings.camera_tracking {
+            if tick.settings.camera_tracking
+                && let Some(old) = &self.previous_frame
+            {
                 pan = shift(old, f);
             }
         } else {
-            // Keep IDs unique across discontinuities in a running script.
-            self.reset()
+            self.reset();
         }
-        self.frame_pan = pan;
-        self.last = Some((f.clone(), stamp));
+        self.last = Some((stamp, f.w, f.h));
+        self.previous_frame = tick.settings.camera_tracking.then(|| f.clone());
         for (v, d) in self.camera.iter_mut().zip(pan) {
             *v += d
         }
         let player = [scene.player.point[0] * scene.ratio, scene.player.point[1]];
-        if let Some(last) = self.previous_player.replace(player)
-            && dt > 0.
-        {
-            let measured = norm(delta(delta(player, last), pan)) / dt;
-            // Normalize out the tile we are currently standing on.
-            let terrain = scene.mask.at(
-                ((scene.player.point[0] * scene.mask.w as f64) as usize).min(scene.mask.w - 1),
-                ((scene.player.point[1] * scene.mask.h as f64) as usize).min(scene.mask.h - 1),
-            );
-            let base = match terrain {
-                10 => measured * 0.8,
-                11 => measured * 2.,
-                _ => measured,
-            };
-            if (0.12..=0.38).contains(&base) {
-                self.pace = Some(self.pace.map_or(base, |old| old * 0.8 + base * 0.2));
-            }
-        }
-        let enemies = associate(
+        associate(
             &self.enemies,
+            &mut self.scratch,
             scene
                 .objects
                 .iter()
@@ -339,16 +327,17 @@ impl Perception {
             false,
         );
         self.bushes
-            .update(scene, &self.enemies, &enemies, pan, dt, stamp);
-        self.enemies = enemies;
+            .update(scene, &self.enemies, &self.scratch, pan, dt, stamp);
+        std::mem::swap(&mut self.enemies, &mut self.scratch);
         if ball_carrier
             || tick.settings.read_badges
                 && ["Byron", "Wendy", "Poco", "Berry"]
                     .iter()
                     .any(|n| tick.entry.brawler.trim().eq_ignore_ascii_case(n))
         {
-            self.allies = associate(
+            associate(
                 &self.allies,
+                &mut self.scratch,
                 scene
                     .objects
                     .iter()
@@ -359,6 +348,7 @@ impl Perception {
                 dt,
                 false,
             );
+            std::mem::swap(&mut self.allies, &mut self.scratch);
         } else {
             self.allies.clear();
         }
@@ -368,14 +358,16 @@ impl Perception {
             (None, None)
         };
         if tick.settings.projectile_dodge {
-            self.shots = associate(
+            associate(
                 &self.shots,
+                &mut self.scratch,
                 highlights(f, player).into_iter(),
                 &mut self.next,
                 pan,
                 dt,
                 true,
             );
+            std::mem::swap(&mut self.shots, &mut self.scratch);
         } else {
             self.shots.clear()
         }
@@ -404,8 +396,6 @@ impl Perception {
         let [vx, vy] = unit(nearest?)?;
         let mut best = None;
         let mut score = f64::NEG_INFINITY;
-        // Keep a perpendicular dodge when possible. Near a corner, also
-        // evaluate the two diagonals away from the incoming projectile.
         let k = std::f64::consts::FRAC_1_SQRT_2;
         for dir in [
             [-vy, vx],
@@ -424,19 +414,11 @@ impl Perception {
             next -= (dir[0] * vx + dir[1] * vy).abs() * 2.;
             for other in self.shots.iter().filter(|s| s.confirmed()) {
                 let point = [other.pos[0] / scene.ratio, other.pos[1]];
-                // Compare the complete paths, including crossings before
-                // either body reaches its endpoint.
-                let mover = super::motion::Body {
-                    position: here,
-                    velocity: dir.map(|v| v * 0.24),
-                    radius: 0.,
-                };
-                let projectile = super::motion::Body {
-                    position: other.pos,
-                    velocity: other.velocity,
-                    radius: 0.,
-                };
-                let miss = mover.minimum_clearance(projectile, 0.36);
+                let miss = super::motion::closest_distance(
+                    delta(other.pos, here),
+                    delta(other.velocity, dir.map(|v| v * 0.24)),
+                    0.36,
+                );
                 if miss < 0.09 && scene.mask.clear(point, to, false) {
                     next -= (0.09 - miss) * 35.;
                 }
@@ -581,16 +563,20 @@ mod tests {
         let pan = shift(&image(0), &image(4));
         assert_eq!(pan, [0.02, 0.]);
         let mut id = 0;
-        let old = associate(
+        let mut old = Vec::new();
+        associate(
             &[],
+            &mut old,
             [[0.5, 0.5], [0.9, 0.3]].into_iter(),
             &mut id,
             [0.; 2],
             0.,
             false,
         );
-        let new = associate(
+        let mut new = Vec::new();
+        associate(
             &old,
+            &mut new,
             [[0.92, 0.3], [0.52, 0.5]].into_iter(),
             &mut id,
             pan,

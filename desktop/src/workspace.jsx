@@ -265,19 +265,6 @@ export function SettingsPanel({
           </div>
         )}
         <Disclosure title={t("Advanced performance")}>
-          {[
-            ["camera_tracking", "Compensate for camera movement", true],
-            ["read_badges", "Read health bars and Showdown ammo", true],
-            ["projectile_dodge", "Track and dodge incoming red projectiles", true],
-          ].map(([key, label, fallback]) => (
-            <label key={key} className="checkbox-label">
-              <Checkbox checked={doc[key] ?? fallback} onCheckedChange={value => update(key, value)} />
-              {label}
-            </label>
-          ))}
-          {number("aim_delay_ms", "Extra aim delay (ms)", 0, { min: 0, max: 250 })}
-          {number("minimum_attack_delay", "Minimum attack delay (s)", 0.28,
-            { min: 0, max: 10, step: 0.01 })}
           {((doc.provider ?? "auto") === "auto"
             ? installed?.some(key => key === "cuda" || key === "dml")
             : ["cuda", "dml"].includes(doc.provider)) && (
@@ -380,10 +367,9 @@ export function SettingsPanel({
           </p>
           <div className="form-stack">
             {[
-              ["spline_paths", t("Smooth route with splines")],
               ["smooth_movement", t("Smooth movement"), true],
               ["resume_queue", t("Resume unfinished queue on this device")],
-              ["play_again_on_win", t("Play again after a win")],
+              ["play_again_on_win", t("Play again after a win unless a trophy target is set")],
               ["press_showdown_exit", t("Exit Showdown after elimination"), true],
               ["recover_game", t("Open the game if it isn’t running")],
               ["notify_goals", t("Desktop notifications for completed goals")],
@@ -397,6 +383,24 @@ export function SettingsPanel({
               </label>
             ))}
           </div>
+          <Disclosure title={t("Combat settings")}>
+            <div className="form-stack">
+              {[
+                ["camera_tracking", t("Compensate for camera movement")],
+                ["read_badges", t("Read health and ammo bars")],
+                ["projectile_dodge", t("Dodge incoming shots")],
+              ].map(([key, label]) => (
+                <label key={key} className="checkbox-label">
+                  <Checkbox checked={doc[key] ?? false} onCheckedChange={value => update(key, value)} />
+                  {label}
+                </label>
+              ))}
+            </div>
+            <div className="fields">
+              {number("aim_delay_ms", t("Aim compensation (ms)"), 0, { max: 250 })}
+              {number("minimum_attack_delay", t("Attack interval (s)"), 0.28, { max: 10, step: "any" })}
+            </div>
+          </Disclosure>
         </section>
         <section
           className="box settings-card"
@@ -651,7 +655,12 @@ export function Playstyles({ parsed, stats, openRoster, setProfile, active, busy
                         title={t("Only unused playstyles can be removed")} onClick={() => {
                           const library = { ...doc.pyla_styles };
                           delete library[title];
-                          setProfile(stringify({ ...doc, pyla_styles: library }));
+                          const options = { ...doc.pyla_options };
+                          delete options[title];
+                          const next = { ...doc, pyla_styles: library };
+                          if (Object.keys(options).length) next.pyla_options = options;
+                          else delete next.pyla_options;
+                          setProfile(stringify(next));
                         }}>{t("Remove")}</Button>
                     )}
                   </div>

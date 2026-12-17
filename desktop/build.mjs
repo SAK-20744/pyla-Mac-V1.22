@@ -37,7 +37,7 @@ try {
     ],
     { stdio: "inherit" },
   );
-  for (const file of ["index.html", "brand.png", "welcome.webp", "snowdrifts.svg"])
+  for (const file of ["index.html", "brand.png", "welcome.webp", "shigure-ui-dance.gif", "snowdrifts.svg"])
     await copyFile(file, path.join(next, file));
   for (const directory of ["wallpapers", "brawlers", "flags"])
     await cp(directory, path.join(next, directory), { recursive: true });

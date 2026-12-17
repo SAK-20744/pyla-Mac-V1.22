@@ -64,15 +64,9 @@ impl Default for Lobby {
     }
 }
 
-pub fn again(words: &[Word]) -> Option<Point> {
-    words::play_again(words)
-}
-
 pub fn home(words: &[Word]) -> Option<Point> {
-    if again(words).is_some() {
-        return None;
-    }
-    find(words, &["play", "jouer"], [0.53, 0.62, 1., 1.]).map(|w| w.point)
+    let play = find(words, &["play", "jouer"], [0.53, 0.62, 1., 1.])?;
+    words::play_again(words).is_none().then_some(play.point)
 }
 
 impl Lobby {
@@ -133,7 +127,7 @@ impl Lobby {
         if now - self.at < 1.2 {
             return Action::status("Waiting");
         }
-        if (known || words::result(words, false).is_some() || again(words).is_some())
+        if (known || words::result(words, false).is_some() || words::play_again(words).is_some())
             && let Some(w) = find(words, &words::DISMISS, [0., 0.5, 1., 1.])
         {
             return self.action(now, "Dismiss results", Some(w.point));

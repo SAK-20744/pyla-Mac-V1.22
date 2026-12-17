@@ -1,9 +1,6 @@
-// Distances here are fractions of the viewport height, including x.
 use super::{Grid, Point, Scene, Tick, norm, steering, unit};
 
 pub(super) fn margin(age: f64) -> f64 {
-    // Allow more space at a corner on an older capture. This is a bounded
-    // uncertainty allowance, not a measurement of the emulator's input delay.
     0.009 + age.clamp(0., 0.125) * 0.12
 }
 
@@ -24,27 +21,25 @@ pub(super) fn lane(scene: &Scene, from: Point, to: Point, radius: f64) -> bool {
     true
 }
 
-// Return a firing direction or a reachable lateral position. A peek never
-// fires speculatively. The next captured frame has to confirm the new lane.
 pub(super) fn check(
     scene: &Scene,
     grid: &Grid,
     tick: &Tick,
     target: Point,
-    aim: Option<Point>,
+    offset: Option<Point>,
     can_step: bool,
 ) -> (Option<Point>, Option<Point>) {
     let from = scene.player.point;
     let d = scene.distance(target);
     let delay = tick.settings.aim_delay_ms as f64 / 1000.;
     let radius = margin(tick.now - tick.captured_at + delay);
-    if let Some([dx, dy]) = aim {
-        let end = [from[0] + dx * d / scene.ratio, from[1] + dy * d];
+    if let Some([dx, dy]) = offset {
+        let end = [from[0] + dx / scene.ratio, from[1] + dy];
         if lane(scene, from, end, radius) {
-            return (aim, None);
+            return (offset, None);
         }
-        if lane(scene, from, target, radius) {
-            return (unit(scene.offset(target)), None);
+        if end != target && lane(scene, from, target, radius) {
+            return (Some(scene.offset(target)), None);
         }
     }
     if !can_step || d > tick.entry.reach {
@@ -75,7 +70,6 @@ pub(super) fn check(
                     risk += 0.55 - dist;
                 }
             }
-            // Avoid stepping out into a second close opponent.
             if risk - offset.abs() > 0.28 {
                 continue;
             }

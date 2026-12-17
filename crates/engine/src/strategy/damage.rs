@@ -9,8 +9,6 @@ pub(super) struct Escape {
     heading: Option<Point>,
 }
 
-// A tiny neighborhood at the player's feet avoids reacting to a single
-// isolated pixel. Sample the actual mask, not the combined gas/terrain cost.
 pub(super) fn marked(scene: &Scene, [x, y]: Point) -> bool {
     let mask = scene.mask;
     let col = (x * mask.w as f64) as usize;
@@ -27,8 +25,6 @@ pub(super) fn marked(scene: &Scene, [x, y]: Point) -> bool {
     hits >= 5
 }
 
-// The player sprite can hide the floor at the exact detection point. Look
-// for patches on opposite sides of the body, without sampling through walls.
 fn underfoot(scene: &Scene, hit: bool) -> bool {
     let center @ [x, y] = scene.player.point;
     if marked(scene, center) {
@@ -71,8 +67,6 @@ fn clear(grid: &Grid, [x, y]: Cell) -> bool {
         && (y - 1..=y + 1).all(|j| (x - 1..=x + 1).all(|i| grid.safe_ground([i, j])))
 }
 
-// Search a short detour when the planned first steps touch marked ground.
-// Keep the original grid and route cache intact when the hazard moves.
 pub(super) fn detour(scene: &Scene, grid: &Grid, path: &Path) -> Option<Path> {
     let &origin = path.first()?;
     let mut field = grid.clone();
@@ -101,8 +95,6 @@ pub(super) fn detour(scene: &Scene, grid: &Grid, path: &Path) -> Option<Path> {
 }
 
 impl Escape {
-    // Count separate downward steps. A noisy bar that bounces back, a
-    // duplicated frame and a single burst are not repeated floor damage.
     fn losses(&mut self, hp: Option<f64>, now: f64) -> (f64, bool) {
         let Some(value) = hp else { return (0., false) };
         let Some((previous, at)) = self.health.replace((value, now)) else {
@@ -150,8 +142,6 @@ impl Escape {
         } else if now >= self.next_probe
             && (repeated || (loss >= 0.06 && (enemy.is_none() || stationary)))
         {
-            // With only HP evidence, limit the escape. Poison can follow
-            // a moving player and ordinary attacks can also reduce HP.
             self.until = now + 0.95;
             self.next_probe = now + 1.5;
         } else if now >= self.until {
@@ -172,7 +162,6 @@ impl Escape {
                 if dist < 3. || !clear(grid, p) {
                     continue;
                 }
-                // Strafing in place can keep us inside an enemy-centered aura.
                 let too_close =
                     threat.is_some_and(|[ex, ey]| ex * dx + ey * dy > -0.35 * ex.hypot(ey) * dist);
                 let turns = self
@@ -185,9 +174,6 @@ impl Escape {
                 }
             }
         }
-        // Only the first step reaches the joystick before the next replan.
-        // A good exit on the far side of an aura can still start with a
-        // sideways step inside the unmarked patch beneath the sprite.
         let original = planner.grid.clone();
         let mut biased;
         let planner = if let Some([hx, hy]) = self
@@ -216,8 +202,6 @@ impl Escape {
             path = planner.find(origin, Route::Nearest(alternatives));
         }
         if path.is_empty() {
-            // A corridor may never have 3x3 clearance. The grid already
-            // pads walls by one cell. Also allow exits beyond the local box.
             let grid = &original;
             let mut exits = Vec::new();
             for j in 0..grid.h {

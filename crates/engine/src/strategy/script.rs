@@ -180,12 +180,9 @@ pub(super) struct Output {
     pub actions: Vec<String>,
     #[serde(default)]
     pub aims: Vec<Option<Point>>,
-    #[serde(default)]
-    pub aim_lengths: Vec<Option<f64>>,
 }
 pub(super) struct Style {
     speed: Option<u64>,
-    uses_tiles: bool,
     worker: Lines,
     name: String,
     brawler: String,
@@ -207,14 +204,6 @@ impl Style {
         let worker = start(source)?;
         Ok(Self {
             speed,
-            uses_tiles: [
-                "tiles_between(",
-                "move_towards(",
-                "world_point(",
-                "escape_poison_gas(",
-            ]
-            .iter()
-            .any(|key| source.contains(key)),
             worker,
             name: name.into(),
             brawler: tick.entry.brawler.clone(),
@@ -233,8 +222,9 @@ impl Style {
         scene: &Scene,
         planner: &mut Planner,
         senses: &super::perception::Perception,
+        mode: &str,
     ) -> Result<Output> {
-        self.invoke(tick, scene, planner, senses)
+        self.invoke(tick, scene, planner, senses, mode)
             .map_err(|e| anyhow::anyhow!("Playstyle {}: {e}", self.name))
     }
     fn invoke(
@@ -243,6 +233,7 @@ impl Style {
         scene: &Scene,
         planner: &mut Planner,
         senses: &super::perception::Perception,
+        mode: &str,
     ) -> Result<Output> {
         let entry = tick.entry;
         let width = 1080. * scene.ratio;
@@ -277,23 +268,54 @@ impl Style {
             "attack_range":entry.reach*1080.,"super_range":entry.super_reach*1080.,"hold_attack":entry.hold_seconds,
             "ignore_walls_for_attacks":entry.lob,"ignore_walls_for_supers":entry.super_lob,"super_type":kind
         });
-        info["speed"] = json!(self.speed.unwrap_or(720));
+        if let Some(speed) = self.speed {
+            info["speed"] = json!(speed);
+        }
         info["projectile_speed"] = json!(entry.projectile_speed * 6000.);
-        let shots: Vec<_> = senses.shots.iter().filter(|s|s.confirmed()).map(|s|json!({
-            "id":s.id,"point":s.pos.map(|v|v*1080.),"velocity":s.velocity.map(|v|v*20.),"radius":0.22,
-            "team":"enemy","origin":"unknown","conf":0.5,"team_confidence":0.5,"flying":false
-        })).collect();
-        let enemies: Vec<_> = senses.enemies.iter().map(|s|json!({"id":s.id,"point":s.pos.map(|v|v*1080.),"motion":s.velocity.map(|v|v*36.)})).collect();
-        let options = tick.settings.pyla_options.get(&self.name);
-        let tiles = options
-            .and_then(|o| o.get("tile_units"))
-            .and_then(Value::as_bool)
-            .unwrap_or(self.uses_tiles);
+        let shots = senses
+            .shots
+            .iter()
+            .filter(|s| s.confirmed())
+            .map(|s| {
+                json!({
+                    "id": s.id,
+                    "point": s.pos.map(|v| v * 1080.),
+                    "velocity": s.velocity.map(|v| v * 20.),
+                    "radius": 0.22,
+                    "team": "enemy"
+                })
+            })
+            .collect::<Vec<_>>();
+        let enemies = senses
+            .enemies
+            .iter()
+            .map(|s| {
+                json!({
+                    "id": s.id,
+                    "point": s.pos.map(|v| v * 1080.),
+                    "motion": s.velocity.map(|v| v * 36.)
+                })
+            })
+            .collect::<Vec<_>>();
+        let mode = if mode == "auto" && tick.mode.showdown() {
+            "showdown"
+        } else {
+            mode
+        };
         let mut context = json!({
-            "style_options": options,
-            "tile_units": tiles,
-            "ground": [scene.player.point[0]*width,scene.player.point[1]*1080.,senses.camera[0]*1080.,senses.camera[1]*1080.,tick.mode.showdown()],
-            "observations":{"mode":if tick.settings.game_mode=="auto" && tick.mode.showdown(){"showdown"}else{&tick.settings.game_mode},"shots":shots,"enemies":enemies,"health":senses.health,"delay":tick.settings.aim_delay_ms as f64/1000.,"range":entry.reach*1080.},
+            "style_options": tick.settings.pyla_options.get(&self.name),
+            "ground": [
+                scene.player.point[0] * width, scene.player.point[1] * 1080.,
+                senses.camera[0] * 1080., senses.camera[1] * 1080.
+            ],
+            "observations": {
+                "mode": mode,
+                "shots": shots,
+                "enemies": enemies,
+                "health": senses.health,
+                "delay": tick.settings.aim_delay_ms as f64 / 1000.,
+                "range": entry.reach * 1080.
+            },
             "frame_received_at": tick.captured_at,
             "now": tick.now,
             "width": width,
@@ -303,8 +325,9 @@ impl Style {
         });
         for label in ["power_cube", "box", "teammate_indicator", "ball"] {
             let mut points = Vec::new();
-            if (label == "ball" && tick.mode == Mode::Ball)
-                || (label != "ball" && tick.mode.showdown())
+            if label == "teammate_indicator"
+                || label == "ball" && tick.mode == Mode::Ball
+                || matches!(label, "power_cube" | "box") && tick.mode.showdown()
             {
                 points.extend(
                     scene

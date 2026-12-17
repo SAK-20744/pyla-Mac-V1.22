@@ -370,8 +370,6 @@ impl Touch for AndroidTouch {
                 let p = std::array::from_fn(|j| from[j] + t * (to[j] - from[j]));
                 bridge.send(&self.device, format!("at 1 {}", pair(self.rect.pixels(p))))?;
             }
-            // Give the game a frame to sample the endpoint before lifting.
-            // Keep that dwell inside the existing gesture duration.
             self.device
                 .cancel
                 .wait(duration.saturating_sub(began.elapsed()))

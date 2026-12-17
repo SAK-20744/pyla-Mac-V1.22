@@ -205,7 +205,7 @@ fn a_missing_result_or_a_showdown_placement_can_cross_a_prestige_boundary() -> R
 #[test]
 fn a_win_below_target_can_continue_but_a_frozen_counter_cannot_restart_play() -> Result<()> {
     let (mut m, frame, mut input) = from_profile(
-        "play_again_on_win=false\n[[queue]]\nbrawler='Bull'\ntrophies=1300\n[[queue]]\nbrawler='Colt'\ntrophies=1300",
+        "play_again_on_win=true\n[[queue]]\nbrawler='Bull'\ntrophies=1300\n[[queue]]\nbrawler='Colt'\ntrophies=1300",
     )?;
     for (start, before, after) in [(0., 1280, 1290), (50., 1290, 1300)] {
         m.matches.record_trophies(before)?;
@@ -557,7 +557,6 @@ fn automatic_mode_reads_the_event_when_play_is_pressed() -> Result<()> {
         ("survivant duo", 0.56, DUO),
         ("trio showdown", 0.31, "auto"),
         ("brawl ball", 0.56, crate::settings::BRAWL_BALL),
-        ("brawl hockey", 0.56, crate::settings::BRAWL_HOCKEY),
     ]
     .into_iter()
     .enumerate()
@@ -632,25 +631,46 @@ fn trio_second_place_uses_visible_rematch_button() -> Result<()> {
 }
 
 #[test]
-fn play_again_only_follows_wins_on_the_same_active_entry() -> Result<()> {
+fn rematch_needs_a_recent_win_and_only_taps_once() -> Result<()> {
+    for delay in [2., 9.] {
+        let (mut menu, frame, mut controls) =
+            from_profile("play_again_on_win=true\n[[queue]]\nbrawler='Bull'\nmatches=3")?;
+        menu.matches.battle(0., "Bull", "auto");
+        menu.reader.words = vec![word("victory", 0.4, 0.1)];
+        menu.evaluate(&frame, &mut controls, 10., 10., false)?;
+        menu.reader.words = vec![word("play", 0.65, 0.9), word("again", 0.75, 0.9)];
+        let now = 10. + delay;
+        menu.evaluate(&frame, &mut controls, now, now, false)?;
+        if delay < 8. {
+            assert_eq!(controls.taps, [[0.7, 0.9]]);
+            menu.reader.words.push(word("continue", 0.85, 0.9));
+            menu.evaluate(&frame, &mut controls, now + 2., now + 2., false)?;
+            assert_eq!(controls.taps.len(), 1);
+        } else {
+            assert!(controls.taps.is_empty());
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn play_again_only_follows_wins_on_the_same_non_trophy_entry() -> Result<()> {
     let again = word("play again", 0.85, 0.9);
     let dismiss = word("continue", 0.6, 0.9);
-    for (outcome, target, streak, expected) in [
-        ("victory", "wins=2", false, again.point),
-        ("victory", "trophies=1000", true, again.point),
-        ("victory", "trophies=1000", false, again.point),
-        ("defeat", "trophies=1000", true, dismiss.point),
-        ("defeat", "wins=2", false, dismiss.point),
+    for (outcome, target, expected) in [
+        ("victory", "wins=2", again.point),
+        ("victory", "trophies=1000", dismiss.point),
+        ("victory", "wins=5\ntrophies=1300", dismiss.point),
+        ("defeat", "wins=2", dismiss.point),
         (
             "victory",
             "wins=1\n[[queue]]\nbrawler='Nita'",
-            false,
             dismiss.point,
         ),
-        ("victory", "matches=1", false, dismiss.point),
+        ("victory", "matches=1", dismiss.point),
     ] {
         let (mut m, frame, mut controls) = from_profile(&format!(
-            "play_again_on_win=true\ntrophy_streak={streak}\n[[queue]]\nbrawler='Bull'\n{target}"
+            "play_again_on_win=true\n[[queue]]\nbrawler='Bull'\n{target}"
         ))?;
         m.matches.battle(0., "Bull", "auto");
         m.reader.words = vec![
@@ -989,48 +1009,5 @@ fn the_result_screen_wins_over_a_concurrent_player_detection() -> Result<()> {
         None
     );
     assert_eq!(calls, 1);
-    Ok(())
-}
-
-#[test]
-fn trophy_streak_checks_the_lobby_after_a_loss() -> Result<()> {
-    for count in [999, 1000, 1001] {
-        let (mut m, f, mut input) = from_profile(
-            "play_again_on_win=true\ntrophy_streak=true\n[[queue]]\nbrawler='Bull'\ntrophies=1000",
-        )?;
-        for t in [10., 30.] {
-            m.matches.battle(t - 5., "Bull", "auto");
-            m.player_seen(t - 1.);
-            m.reader.words = vec![word("victory", 0.3, 0.32), word("play again", 0.7, 0.9)];
-            m.evaluate(&f, &mut input, t, t, false)?;
-        }
-        assert_eq!(input.taps, [[0.7, 0.9]; 2]);
-        m.matches.battle(35., "Bull", "auto");
-        m.player_seen(49.);
-        m.reader.words = vec![word("defeat", 0.3, 0.32), word("continue", 0.8, 0.9)];
-        m.evaluate(&f, &mut input, 50., 50., false)?;
-        m.reader.words = vec![word("play", 0.9, 0.9)];
-        assert!(!m.evaluate_with_count(&f, &mut input, 55., count)?);
-        assert_eq!(
-            m.evaluate_with_count(&f, &mut input, 56., count)?,
-            count >= 1000
-        );
-        assert_eq!(input.taps.last() == Some(&[0.9, 0.9]), count < 1000);
-    }
-    Ok(())
-}
-
-#[test]
-fn split_play_again_is_not_a_lobby_play_button() -> Result<()> {
-    let (mut m, f, mut input) = from_profile(
-        "play_again_on_win=true\ntrophy_streak=true\n[[queue]]\nbrawler='Bull'\ntrophies=1000",
-    )?;
-    m.matches.battle(0., "Bull", "auto");
-    m.reader.words = vec![word("victory", 0.4, 0.1)];
-    m.evaluate(&f, &mut input, 10., 10., false)?;
-    m.reader.words = vec![word("play", 0.65, 0.9), word("again", 0.75, 0.9)];
-    assert!(lobby::home(&m.reader.words).is_none());
-    m.evaluate(&f, &mut input, 12., 12., false)?;
-    assert_eq!(input.taps, [[0.7, 0.9]]);
     Ok(())
 }

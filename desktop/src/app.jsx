@@ -24,6 +24,7 @@ import {
 } from "lucide-react";
 import { Button } from "../ui/Button";
 import { AppSidebar } from "./app-sidebar";
+import { Checkbox } from "../ui/Checkbox";
 import { Debug } from "./debug-view";
 import { IconButton } from "../ui/IconButton";
 import { Logs } from "./logs-view";
@@ -110,7 +111,9 @@ function App() {
   const [system, setSystem] = useState(systemLanguage);
   const [languagePreference, setLanguagePreference] = useState("");
   const activeLanguage = language();
+  const [sidebarDancer, setSidebarDancer] = useState(false);
   const systemDark = useMedia("(prefers-color-scheme: dark)");
+  const reducedMotion = useMedia("(prefers-reduced-motion: reduce)");
   const resolvedTheme =
     theme === "system" ? (systemDark ? "dark" : "light") : theme;
   const lightChrome = resolvedTheme === "light" && displayName !== "";
@@ -189,6 +192,17 @@ function App() {
       setLanguagePreference(preference);
     });
   }
+  function changeSidebarDancer(enabled) {
+    task(async () => {
+      setSidebarDancer(enabled);
+      try {
+        await api("setSidebarDancer", { enabled });
+      } catch (error) {
+        setSidebarDancer(!enabled);
+        throw error;
+      }
+    });
+  }
   function resetSettings() {
     return task(async () => {
       const previous = workspace.current;
@@ -202,6 +216,7 @@ function App() {
       applyLanguage(await loadLanguage("", system, () => defaults.catalog));
       setLanguagePreference("");
       setTheme("dark");
+      setSidebarDancer(true);
       restored({ name, profile: defaults.profile });
       setSavedProfile(defaults.profile);
       setCapture(null);
@@ -280,6 +295,7 @@ function App() {
         }
         setSystem(preferred);
         setTheme(themeOptions.includes(v.theme) ? v.theme : "dark");
+        setSidebarDancer(v.sidebarDancer);
         setSerial(v.device);
         setAddress(v.deviceAddress);
         setRoster({ tag: v.rosterTag, roster: v.roster });
@@ -788,6 +804,7 @@ function App() {
           toggle={sidebarToggle}
           background={background}
           onError={failure}
+          showDancer={sidebarDancer && !background && !reducedMotion}
         />}
         <main
           className="workspace"
@@ -1029,6 +1046,11 @@ function App() {
                         name={displayName ?? ""}
                         onSave={saveDisplayName}
                       />
+                      <label className="checkbox-label">
+                        <Checkbox checked={sidebarDancer} disabled={busy} onCheckedChange={changeSidebarDancer} />
+                        {t("Show sidebar dancer")}
+                        {sidebarDancer && reducedMotion && <span className="muted">{t("Paused by reduced motion")}</span>}
+                      </label>
                       <LanguagePicker
                         preference={languagePreference}
                         system={system}

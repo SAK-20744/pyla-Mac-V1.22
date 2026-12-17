@@ -13,22 +13,3 @@ desktop/out/
 desktop/.renderer-build-*/
 /target/
 desktop/src-tauri/gen/
-
-# Keep private Pyla exports, runtime payloads and local reports out of source control.
-/pyla-local/
-**/cfgs_and_internal/
-*.pyla
-*.bin
-*.exe
-*.dll
-*.pyd
-**/*_config.toml
-**/instances_config.json
-**/usage_stats.json
-**/match_history.csv
-**/latest_brawler_data.json
-**/debug_settings.toml
-**/time_thresholds.toml
-**/mainInGameModel.*
-**/gamemode_elements_640x384.*
-**/terrain_deploy_832x480.*

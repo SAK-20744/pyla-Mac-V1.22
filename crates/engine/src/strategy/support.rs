@@ -1,4 +1,3 @@
-// Local observations only. Never assign health to a directional HUD arrow.
 use super::{
     Point, Scene, Tick, norm,
     perception::{Perception, badge},
@@ -23,8 +22,6 @@ fn threatened(scene: &Scene, point: Point) -> bool {
 
 fn allies(scene: &Scene, t: &Tick) -> Vec<Ally> {
     let mut result = Vec::new();
-    // An HP strip can fall inside both search regions when players overlap.
-    // Do not reuse a single strip for two differently positioned allies.
     for o in scene
         .objects
         .iter()
@@ -73,9 +70,9 @@ pub(super) fn shot(
     t: &Tick,
     recovering: bool,
     enemy: Option<Point>,
-    ammo: Option<u8>,
     senses: &Perception,
 ) -> Option<Point> {
+    let ammo = senses.ammo;
     let name = t.entry.brawler.trim();
     if !["Byron", "Poco", "Wendy", "Berry", "Doug"]
         .iter()
@@ -162,8 +159,15 @@ pub(super) fn shot(
     best
 }
 
-pub(super) fn deployable(scene: &Scene, p: Point) -> bool {
-    let mask = scene.mask;
+pub(crate) fn safe_landing(t: &Tick, aim: Point) -> Option<Point> {
+    let origin = player(t.objects)?.point;
+    let [dx, dy] = aim.map(|v| v * t.entry.super_reach);
+    let at = [origin[0] + dx / t.frame.ratio(), origin[1] + dy];
+    let mask = t.terrain?;
+    (at.iter().all(|v| (0.0..1.0).contains(v)) && free_space(mask, at)).then_some(aim)
+}
+
+pub(super) fn free_space(mask: &super::Terrain, p: Point) -> bool {
     let radius = (mask.h / 55).max(1);
     let x = (p[0] * mask.w as f64) as usize;
     let y = (p[1] * mask.h as f64) as usize;
@@ -189,9 +193,6 @@ fn placement(scene: &Scene, t: &Tick, team: &[Ally], own: Option<f64>) -> Option
     }
     let mut best = None;
     let mut score = 0.;
-    // Evaluate a small fixed lattice around the player and each injured ally.
-    // A midpoint can cover two teammates even if neither individual
-    // lattice includes a shared site. Bound the pair search on noisy frames.
     let centers: Vec<_> = std::iter::once(from)
         .chain(team.iter().filter(|a| needs(a)).map(|a| a.point))
         .take(4)
@@ -213,7 +214,7 @@ fn placement(scene: &Scene, t: &Tick, team: &[Ally], own: Option<f64>) -> Option
                 {
                     continue;
                 }
-                if !deployable(scene, p) {
+                if !free_space(scene.mask, p) {
                     continue;
                 }
                 let mut value = if d <= 0.14 {
@@ -356,8 +357,6 @@ mod tests {
             ..scene
         };
         assert_eq!(allies(&single, &tick).len(), 1);
-        // The same pair of overlapping detections cannot satisfy Trio's
-        // two-injured-allies exception. Duo needs only one.
         let foe = Detection {
             point: [0.25, 0.5],
             label: "enemy",
@@ -397,9 +396,9 @@ mod tests {
             mask: &mask,
             ratio: 1.,
         };
-        assert!(!deployable(&scene, [0.5, 0.5]));
-        assert!(deployable(&scene, [0.45, 0.5]));
-        assert!(!deployable(&scene, [0., 0.5]));
+        assert!(!free_space(scene.mask, [0.5, 0.5]));
+        assert!(free_space(scene.mask, [0.45, 0.5]));
+        assert!(!free_space(scene.mask, [0., 0.5]));
     }
 
     #[test]

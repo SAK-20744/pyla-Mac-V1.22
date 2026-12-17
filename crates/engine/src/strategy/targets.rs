@@ -50,7 +50,7 @@ pub(super) struct Targets<'a> {
     pub attack_offset: Option<Point>,
     pub threats: Vec<Point>,
     pub foe: Option<&'a Detection>,
-    pub ally: Option<&'a Detection>,
+    pub ally: Option<Point>,
     pub crate_pos: Option<Point>,
     pub ball_near: bool,
 }
@@ -59,10 +59,17 @@ pub(super) struct Targets<'a> {
 pub(super) struct Tracker {
     target: Option<(Point, f64)>,
     approach: Option<Approach>,
+    ally: Option<(Point, f64)>,
 }
 
 impl Tracker {
-    pub fn select<'a>(&mut self, scene: &Scene<'a>, tick: &Tick, holding: bool) -> Targets<'a> {
+    pub fn select<'a>(
+        &mut self,
+        scene: &Scene<'a>,
+        tick: &Tick,
+        holding: bool,
+        senses: &super::perception::Perception,
+    ) -> Targets<'a> {
         let stamp = tick.captured_at;
         let tracking = self.target.and_then(|(previous, at)| {
             let dt = stamp - at;
@@ -71,13 +78,9 @@ impl Tracker {
                 && (0.01..=0.25).contains(&dt))
             .then_some((previous, dt))
         });
-        let mut targets = scene.select(tick, holding, tracking);
+        let mut targets = scene.select(tick, holding, tracking, &senses.enemies);
         let enemy = targets.selected.filter(|o| o.label == "enemy");
-        self.target = enemy.map(|o| (o.point, stamp)).or_else(|| {
-            self.target.filter(|(_, at)| {
-                tick.settings.spline_paths && !holding && (0.0..=0.25).contains(&(stamp - at))
-            })
-        });
+        self.target = enemy.map(|o| (o.point, stamp));
         let last = self.approach.take();
         if tick.team_support()
             && let Some(enemy) = enemy
@@ -97,7 +100,40 @@ impl Tracker {
             }
             self.approach = Some(track);
         }
+        if tick.team_support() && tick.settings.smooth_movement && targets.threats.is_empty() {
+            targets.ally = self.follow(scene, targets.ally, senses.camera, stamp);
+        } else {
+            self.ally = None;
+        }
         targets
+    }
+
+    fn follow(
+        &mut self,
+        scene: &Scene,
+        visible: Option<Point>,
+        pan: Point,
+        now: f64,
+    ) -> Option<Point> {
+        let prior = self.ally.take().and_then(|([x, y], seen)| {
+            let p = [(x + pan[0]) / scene.ratio, y + pan[1]];
+            ((0.0..=0.25).contains(&(now - seen)) && p.iter().all(|v| (0.0..1.0).contains(v)))
+                .then_some((p, seen))
+        });
+        let (point, seen) = if let Some(p) = visible {
+            let stable = prior
+                .map(|(prev, _)| prev)
+                .filter(|&prev| norm(relative(prev, p, scene.ratio)) < 0.02);
+            (stable.unwrap_or(p), now)
+        } else {
+            let (p, seen) = prior?;
+            if !scene.mask.clear(scene.player.point, p, true) {
+                return None;
+            }
+            (p, seen)
+        };
+        self.ally = Some(([point[0] * scene.ratio - pan[0], point[1] - pan[1]], seen));
+        Some(point)
     }
 }
 
@@ -119,7 +155,13 @@ impl<'a> Scene<'a> {
         self.distance(p) < 0.065 && self.mask.clear(self.player.point, p, true)
     }
 
-    fn select(&self, tick: &Tick, holding: bool, tracking: Option<(Point, f64)>) -> Targets<'a> {
+    fn select(
+        &self,
+        tick: &Tick,
+        holding: bool,
+        tracking: Option<(Point, f64)>,
+        enemies: &[super::perception::Track],
+    ) -> Targets<'a> {
         let origin = self.player.point;
         let entry = tick.entry;
         let danger = entry.safe_range();
@@ -160,8 +202,6 @@ impl<'a> Scene<'a> {
             if nearest.is_none_or(|(d, _)| distance < d) {
                 *nearest = Some((distance, obj));
             }
-            // Pam's spread wastes most of a burst at maximum range.
-            // Keep the box as a destination while closing the gap.
             if rank == 2 && entry.brawler.trim().eq_ignore_ascii_case("Pam") && distance > 0.24 {
                 continue;
             }
@@ -195,29 +235,41 @@ impl<'a> Scene<'a> {
                 let first = selected.is_none();
                 selected.get_or_insert(c.actor);
                 let direct = (c.distance > 1e-5).then_some(c.offset);
-                attack_offset = if let Some((actor, interval, velocity)) = tracked
-                    && first
+                let motion = if tick.tracked_aim() {
+                    let [x, y] = c.actor.point;
+                    enemies
+                        .iter()
+                        .find(|t| t.hits >= 2 && t.pos == [x * self.ratio, y])
+                        .map(|t| t.velocity)
+                } else {
+                    tracked
+                        .filter(|(actor, dt, _)| {
+                            std::ptr::eq(*actor, c.actor)
+                                && displacement > 0.
+                                && displacement <= 0.45 * dt
+                        })
+                        .map(|(_, _, velocity)| velocity)
+                };
+                attack_offset = if first
+                    && c.rank == 0
                     && entry.projectile_speed > 0.
-                    && std::ptr::eq(actor, c.actor)
-                    && displacement > 0.
-                    && displacement <= 0.45 * interval
+                    && let Some(velocity) = motion
                 {
-                    intercept(c.offset, velocity, entry.projectile_speed, entry.reach)
+                    let offset = if tick.tracked_aim() {
+                        let age = (tick.now - tick.captured_at).clamp(0., 0.15)
+                            + tick.settings.aim_delay_ms as f64 / 1000.;
+                        std::array::from_fn(|i| c.offset[i] + velocity[i] * age)
+                    } else {
+                        c.offset
+                    };
+                    intercept(offset, velocity, entry.projectile_speed, entry.reach)
                         .filter(|[x, y]| {
                             let p = [origin[0] + x / self.ratio, origin[1] + y];
                             p.iter().all(|v| (0.0..=1.0).contains(v))
                                 && (entry.lob || self.mask.clear(origin, p, false))
                         })
                         .filter(|&v| norm(v) > 1e-5)
-                        .or_else(|| {
-                            // Don't switch a ranged throw to a nearby box when
-                            // the target's predicted position just left range.
-                            if tick.team_support() || entry.is_thunder_frogs() {
-                                direct
-                            } else {
-                                None
-                            }
-                        })
+                        .or(direct.filter(|_| tick.team_support() || entry.lob))
                 } else {
                     direct
                 };
@@ -235,7 +287,7 @@ impl<'a> Scene<'a> {
             ball_near,
             threats: visible.into_iter().map(|c| c.actor.point).collect(),
             foe: foe.map(|(_, o)| o),
-            ally: ally.map(|(_, o)| o),
+            ally: ally.map(|(_, o)| o.point),
             crate_pos: crate_pos.map(|(_, o)| o.point),
         }
     }
@@ -253,50 +305,6 @@ impl<'a> Scene<'a> {
         });
         let one = contacts.next()?;
         contacts.next().is_none().then_some(one)
-    }
-
-    pub fn pass(&self) -> Option<Point> {
-        let enemies: Vec<_> = self
-            .objects
-            .iter()
-            .filter(|o| o.label == "enemy")
-            .map(|o| self.offset(o.point))
-            .collect();
-        let pressure = enemies
-            .iter()
-            .copied()
-            .map(norm)
-            .fold(f64::INFINITY, f64::min);
-        if pressure >= 0.32 {
-            return None;
-        }
-        let mut best = None;
-        let mut score = (0., 0.);
-        for ally in self.objects.iter().filter(|o| o.label == "teammate") {
-            let [dx, dy] = self.offset(ally.point);
-            let d = dx.hypot(dy);
-            if !(0.12..=0.34).contains(&d) || dy > -0.045 {
-                continue;
-            }
-            let space = enemies
-                .iter()
-                .map(|[x, y]| (dx - x).hypot(dy - y))
-                .fold(f64::INFINITY, f64::min);
-            if space < (pressure + 0.075).max(0.18) || (space, -d) <= score {
-                continue;
-            }
-            let (ux, uy) = (dx / d, dy / d);
-            if enemies.iter().any(|[x, y]| {
-                let proj = x * ux + y * uy;
-                proj > 0. && proj < d && (x * uy - y * ux).abs() < 0.065
-            }) || !self.mask.clear(self.player.point, ally.point, true)
-            {
-                continue;
-            }
-            score = (space, -d);
-            best = Some([ux, uy]);
-        }
-        best
     }
 }
 
