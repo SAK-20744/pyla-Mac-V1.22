@@ -1032,7 +1032,7 @@ impl Strategy {
             .then(|| spline::route(field, &scene, &path))
             .flatten();
         decision.direction = if let Some(points) = &curve {
-            spline::direction(field, &scene, points).or_else(|| step(&path).and_then(unit))
+            spline::direction(field, &scene, points)
         } else if tick.settings.smooth_movement && gas.is_none() {
             let field = pickup_grid.as_ref().unwrap_or(&grid);
             steering::direction(field, &scene, &path, (!retreat).then_some(dest.0))
