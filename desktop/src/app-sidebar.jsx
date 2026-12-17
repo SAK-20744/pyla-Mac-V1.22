@@ -74,7 +74,9 @@ export function AppSidebar({ page, navigate, toggle, background, onError }) {
             <ul>
               <li>More reliable trophy reads and queue stopping.</li>
               <li>Smoother steering, target tracking, and Showdown support.</li>
-              <li>Gadget aiming, hazard routing, and Brawl Ball improvements.</li>
+              <li>Escape from lingering damage and partially hidden zones.</li>
+              <li>Thunder Frogs throws now match the target distance.</li>
+              <li>Gadget aiming and Brawl Ball improvements.</li>
               <li>Localizations and fixes for clipped controls and Debug preview.</li>
             </ul>
           </section>

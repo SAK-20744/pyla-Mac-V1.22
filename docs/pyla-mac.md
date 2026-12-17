@@ -237,7 +237,13 @@ These are local validation steps. A packaged application passing startup tests d
 
 Check the status after a fight near a damaging area. “Leaving damage zone” should take priority over standing still to heal or collecting a cube. With smooth movement enabled, “Waiting outside damage zone” means the next steps would enter marked damage. Gas escape still takes priority.
 
-The model supplies a generic damage mask. It has no dedicated Ziggy Super class. In Balanced or Support Showdown with badge reading enabled, a health drop of at least six percentage points within 650 ms without a visible foe also triggers a short move. This fallback can react to an unseen attacker and cannot identify the edge of an unmarked effect. Confirm behavior on a local recording before relying on it.
+The terrain model marks generic damage. Alyp samples the ground around the player as well as underfoot, so a partly hidden zone can still trigger an exit. It continues moving for 450 ms through brief gaps, including when a foe is visible. If the nearest open landing is unreachable, the planner also checks corridors and more distant exits. A custom style keeps its actions while escape takes over movement.
+
+With badge reading enabled, two small HP drops 0.2 to 1.35 seconds apart can also trigger a short escape. A drop of six percentage points in 650 ms triggers a move when stationary or when no foe is visible. HP alone cannot distinguish a floor effect from poison or incoming attacks, so this fallback runs for at most 950 ms before a pause. Try a stationary zone after a fight, a moving enemy aura and an icy floor. Check the direction and the HP bar when a zone disappears under the character. Effects with no readable HP change and no terrain marking can still be missed.
+
+### Thunder Frogs main attack
+
+Compare a nearby target with a distant one across a wall. Triangle Trick uses a 72 ms drag scaled to the predicted landing point and the queue entry’s attack range. At the range limit, an enemy takes priority over a nearby box if the predicted intercept is out of reach. An explicit script point uses its own distance. A direction alone requests full range. Without a target or explicit aim the throw is skipped. Check actual landing positions in MuMu with the attack button aligned to the game's joystick.
 
 ### Bush memory
 

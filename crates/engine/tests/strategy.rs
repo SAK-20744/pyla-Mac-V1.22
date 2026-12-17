@@ -632,6 +632,24 @@ fn balanced_pam_leads_by_default_and_respects_direct_aim() -> anyhow::Result<()>
 }
 
 #[test]
+fn thunder_frogs_keep_the_intercept_distance_and_prefer_an_enemy_over_a_box() -> anyhow::Result<()>
+{
+    let mut game = Duo::new()?;
+    game.settings =
+        Settings::parse("[[queue]]\nbrawler='Thunder Frogs'\nreach=0.5\nprojectile_speed=0.6")?;
+    game.tick(1., &[("enemy", 0.64)])?;
+    let lead = game.tick(1.1, &[("enemy", 0.65)])?;
+    let [dx, dy] = lead.attack_offset.unwrap();
+    assert!(dx > 0.15 * game.frame.ratio() && dx < 0.5);
+    assert!(dy.abs() < 1e-6);
+    game.tick(2., &[("enemy", 0.75)])?;
+    let edge = game.tick(2.1, &[("enemy", 0.77), ("box", 0.47)])?;
+    assert_eq!(edge.target_label, Some("enemy"));
+    assert!(edge.attack_offset.unwrap()[0] > 0.47);
+    Ok(())
+}
+
+#[test]
 fn leave_damage_before_collecting_or_healing() -> anyhow::Result<()> {
     let mut game = Duo::new()?;
     let cube = [("power_cube", 0.7)];
@@ -649,21 +667,110 @@ fn leave_damage_before_collecting_or_healing() -> anyhow::Result<()> {
     Ok(())
 }
 
+fn player_bar(fill: usize) -> anyhow::Result<Frame> {
+    let mut pixels = vec![0; 640 * 360 * 3];
+    for y in 120..124 {
+        for x in 300..300 + fill {
+            pixels[3 * (y * 640 + x) + 1] = 200;
+        }
+    }
+    Frame::bgr(640, 360, pixels)
+}
+
+#[test]
+fn damage_ring_survives_a_hidden_center_and_a_missed_frame_in_combat() -> anyhow::Result<()> {
+    let mut game = Duo::new()?;
+    let actors = [("enemy", 0.7), ("power_cube", 0.58)];
+    let mask = Arc::make_mut(&mut game.terrain.data);
+    for (i, pixel) in mask.iter_mut().enumerate() {
+        let r = (i as f64 % 256. - 128.).hypot((i / 256) as f64 - 72.);
+        if (5.0..=21.0).contains(&r) {
+            *pixel = 12;
+        }
+    }
+    let escape = game.tick(1., &actors)?;
+    assert_eq!(escape.reason, "Leaving damage zone");
+    assert!(escape.direction.unwrap()[0] < 0.);
+    assert_eq!(escape.ability, Some("attack"));
+    Arc::make_mut(&mut game.terrain.data).fill(0);
+    let next = game.tick(1.1, &actors)?;
+    assert_eq!(next.reason, escape.reason);
+    assert_eq!(next.direction, escape.direction);
+    assert_ne!(game.tick(1.6, &actors)?.reason, escape.reason);
+    Ok(())
+}
+
+#[test]
+fn small_repeated_damage_breaks_stationary_recovery_even_with_a_visible_foe() -> anyhow::Result<()>
+{
+    let mut game = Duo::new()?;
+    let enemy = [("enemy", 0.91)];
+    game.frame = player_bar(15)?;
+    game.tick(1., &enemy)?;
+    game.frame = player_bar(14)?;
+    assert_ne!(game.tick(1.1, &enemy)?.reason, "Leaving damage zone");
+    game.tick(1.55, &enemy)?;
+    game.tick(1.95, &enemy)?;
+    game.frame = player_bar(13)?;
+    let exit = game.tick(2.1, &enemy)?;
+    assert_eq!(exit.reason, "Leaving damage zone");
+    assert!(exit.direction.is_some());
+    assert_eq!(game.tick(2.4, &[])?.direction, exit.direction);
+    assert_ne!(game.tick(3.2, &[])?.reason, exit.reason);
+    Ok(())
+}
+
+#[test]
+fn damage_during_recovery_moves_away_from_the_visible_attacker() -> anyhow::Result<()> {
+    let mut game = Duo::new()?;
+    let foe = [("enemy", 0.91)];
+    game.frame = player_bar(14)?;
+    game.tick(1., &foe)?;
+    assert_eq!(game.tick(1.1, &foe)?.direction, None);
+    game.frame = player_bar(9)?;
+    let exit = game.tick(1.2, &foe)?;
+    assert_eq!(exit.reason, "Leaving damage zone");
+    assert!(exit.direction.unwrap()[0] < 0.);
+    Ok(())
+}
+
+#[test]
+fn damage_alongside_the_player_and_noisy_hp_do_not_force_escape() -> anyhow::Result<()> {
+    let mut game = Duo::new()?;
+    for row in Arc::make_mut(&mut game.terrain.data).chunks_mut(256) {
+        row[132..150].fill(12);
+    }
+    assert_ne!(game.tick(1., &[])?.reason, "Leaving damage zone");
+    Arc::make_mut(&mut game.terrain.data).fill(0);
+    for (at, hp) in [(1.1, 15), (1.4, 14), (1.6, 15), (1.9, 14), (2.2, 14)] {
+        game.frame = player_bar(hp)?;
+        assert_ne!(game.tick(at, &[])?.reason, "Leaving damage zone");
+    }
+    Ok(())
+}
+
+#[test]
+fn damage_escape_uses_a_narrow_exit_when_no_open_landing_exists() -> anyhow::Result<()> {
+    let mut game = Duo::new()?;
+    let mask = Arc::make_mut(&mut game.terrain.data);
+    mask.fill(1);
+    for row in mask.chunks_mut(256).take(80).skip(68) {
+        row[117..142].fill(12);
+        row[142..205].fill(0);
+    }
+    let exit = game.tick(1., &[])?;
+    assert_eq!(exit.reason, "Leaving damage zone");
+    assert!(exit.direction.unwrap()[0] > 0.);
+    assert!(exit.path.last().unwrap()[0] >= 142. / 256.);
+    Ok(())
+}
+
 #[test]
 fn falling_health_after_a_fight_overrides_stationary_recovery() -> anyhow::Result<()> {
     let mut game = Duo::new()?;
-    let bar = |fill: usize| {
-        let mut pixels = vec![0; 640 * 360 * 3];
-        for y in 120..124 {
-            for x in 300..300 + fill {
-                pixels[3 * (y * 640 + x) + 1] = 200;
-            }
-        }
-        Frame::bgr(640, 360, pixels)
-    };
-    game.frame = bar(14)?;
+    game.frame = player_bar(14)?;
     game.tick(1., &[("enemy", 0.7)])?;
-    game.frame = bar(9)?;
+    game.frame = player_bar(9)?;
     let exit = game.tick(1.1, &[])?;
     assert_eq!(exit.reason, "Leaving damage zone");
     assert!(exit.direction.is_some());

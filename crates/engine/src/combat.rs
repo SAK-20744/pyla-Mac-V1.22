@@ -89,9 +89,8 @@ fn aimed_super(touch: &mut dyn Touch, start: Point, aim: Point, ratio: f64) -> R
     touch.swipe(start, end.map(|v| v.clamp(0., 1.)), 72)
 }
 
-fn gadget_end(start: Point, aim: Point, ratio: f64) -> Option<Point> {
-    // The default gadget sits near the bottom edge. Scale both axes
-    // together so a diagonal cast keeps its angle.
+fn drag_end(start: Point, aim: Point, ratio: f64) -> Option<Point> {
+    // Scale both axes together near the screen edge to preserve the angle.
     let delta = [aim[0] * 0.09 / ratio, aim[1] * 0.09];
     let mut scale = 1_f64;
     for (p, v) in start.into_iter().zip(delta) {
@@ -104,6 +103,33 @@ fn gadget_end(start: Point, aim: Point, ratio: f64) -> Option<Point> {
     }
     let end: Point = std::array::from_fn(|i| (start[i] + scale * delta[i]).clamp(0., 1.));
     (((end[0] - start[0]) * ratio).hypot(end[1] - start[1]) >= 0.012).then_some(end)
+}
+
+// Triangle Trick lands at a point. Keep the full intercept until the final
+// conversion to joystick travel. Script coordinates use a 1080-high frame.
+fn throw_end(start: Point, d: &Decision, t: &Tick, script: Option<usize>) -> Option<Point> {
+    let range = t.entry.reach;
+    let offset = if let Some(i) = script
+        && let Some(dir) = d.script_aims.get(i).copied().flatten()
+    {
+        let distance = d
+            .script_lengths
+            .get(i)
+            .copied()
+            .flatten()
+            .filter(|&v| v > 1.)
+            .map_or(range, |v| v / 1080.);
+        dir.map(|v| v * distance)
+    } else {
+        d.attack_offset?
+    };
+    let distance = offset[0].hypot(offset[1]);
+    if !distance.is_finite() || distance <= 1e-5 {
+        return None;
+    }
+    // Stay outside the tap dead zone for nearby enemies.
+    let scale = (distance / range).clamp(0.16, 1.) / distance;
+    drag_end(start, offset.map(|v| v * scale), t.frame.ratio())
 }
 
 impl Combat {
@@ -252,7 +278,7 @@ impl Combat {
             if key == "gadget" && !matches!(entry.gadget_mode, GadgetMode::Legacy | GadgetMode::Tap)
             {
                 gadget = gadget_aim(tick, decision, None)
-                    .and_then(|aim| gadget_end(self.points[key], aim, tick.frame.ratio()));
+                    .and_then(|aim| drag_end(self.points[key], aim, tick.frame.ratio()));
                 if gadget.is_none() {
                     continue;
                 }
@@ -295,6 +321,11 @@ impl Combat {
                 return Ok(self.idle());
             };
             touch.swipe(self.points[ability], end, 72)?;
+        } else if ability == "attack" && entry.is_thunder_frogs() {
+            let Some(end) = throw_end(attack, decision, tick, None) else {
+                return Ok(self.idle());
+            };
+            touch.swipe(attack, end, 72)?;
         } else if matches!(ability, "attack" | "pass" | "shoot") {
             touch.tap(attack, decision.aim)?;
             if supporting {
@@ -397,7 +428,7 @@ impl Combat {
                         } else {
                             let Some(end) =
                                 gadget_aim(tick, decision, Some(index)).and_then(|aim| {
-                                    gadget_end(self.points[key], aim, tick.frame.ratio())
+                                    drag_end(self.points[key], aim, tick.frame.ratio())
                                 })
                             else {
                                 continue;
@@ -411,12 +442,20 @@ impl Combat {
                         result = key;
                         break;
                     }
-                    let aim = if key == "attack" {
-                        explicit.or(decision.aim)
+                    if key == "attack" && tick.entry.is_thunder_frogs() {
+                        let Some(end) = throw_end(self.points[key], decision, tick, Some(index))
+                        else {
+                            continue;
+                        };
+                        touch.swipe(self.points[key], end, 72)?;
                     } else {
-                        explicit
-                    };
-                    touch.tap(self.points[key], aim)?;
+                        let aim = if key == "attack" {
+                            explicit.or(decision.aim)
+                        } else {
+                            explicit
+                        };
+                        touch.tap(self.points[key], aim)?;
+                    }
                     self.cooldowns.insert(
                         key,
                         now + if key == "attack" {

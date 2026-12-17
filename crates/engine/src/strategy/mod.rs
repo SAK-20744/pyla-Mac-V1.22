@@ -45,6 +45,9 @@ pub struct Decision {
     pub path: Vec<Point>,
     pub target_label: Option<&'static str>,
     pub holding_ball: bool,
+    // Selected intercept in screen heights, before normalizing for directional controls.
+    #[serde(skip)]
+    pub attack_offset: Option<Point>,
     #[serde(skip)]
     pub enemy_point: Option<Point>,
     #[serde(skip)]
@@ -663,10 +666,11 @@ impl Strategy {
         // every predicted intercept failed, aim directly instead of rushing.
         let known_balanced = tick.entry.style == "balanced" && !tick.entry.brawler.is_empty();
         if (tick.team_support() || tick.mode == Mode::Ball || known_balanced)
-            && targets.aim.is_none()
+            && targets.attack_offset.is_none()
             && let Some(actor) = targets.selected
         {
-            targets.aim = unit(scene.offset(actor.point));
+            let offset = scene.offset(actor.point);
+            targets.attack_offset = (norm(offset) > 1e-5).then_some(offset);
         }
         let conserve = tick.mode.showdown()
             && !holding
@@ -679,21 +683,16 @@ impl Strategy {
                 self.duel = Default::default();
                 duel::Outlook::Unknown
             };
-        let mut health = self.senses.health;
-        let mut rounds = self.senses.ammo;
+        let (health, rounds) = if tick.settings.read_badges && !(enhanced || remember || holding) {
+            perception::player_readings(tick.frame, [pos[0] * ratio, pos[1]])
+        } else {
+            (self.senses.health, self.senses.ammo)
+        };
         let recovering = if conserve {
-            let (hp, ammo) = if enhanced || remember {
-                (self.senses.health, self.senses.ammo)
-            } else {
-                let player = [pos[0] * ratio, pos[1]];
-                perception::player_readings(tick.frame, player)
-            };
-            health = hp;
-            rounds = ammo;
-            self.reserve.update(stamp, hp, ammo)
-                || (outlook == duel::Outlook::Withdraw && hp.is_some_and(|v| v < 0.65))
-                || (hp.is_some_and(|v| v < 0.6)
-                    && ammo.is_some_and(|n| n <= 1)
+            self.reserve.update(stamp, health, rounds)
+                || (outlook == duel::Outlook::Withdraw && health.is_some_and(|v| v < 0.65))
+                || (health.is_some_and(|v| v < 0.6)
+                    && rounds.is_some_and(|n| n <= 1)
                     && support::covered(&scene, tick))
         } else {
             self.reserve = Default::default();
@@ -712,7 +711,7 @@ impl Strategy {
             let age = (now - stamp).clamp(0., 0.15) + tick.settings.aim_delay_ms as f64 / 1000.;
             let [x, y] = scene.offset(actor.point);
             let [vx, vy] = track.velocity;
-            targets.aim = targets::intercept(
+            targets.attack_offset = targets::intercept(
                 [x + vx * age, y + vy * age],
                 track.velocity,
                 tick.entry.projectile_speed,
@@ -723,8 +722,8 @@ impl Strategy {
                 p.iter().all(|v| (0.0..=1.0).contains(v))
                     && (tick.entry.lob || mask.clear(pos, p, false))
             })
-            .and_then(unit)
-            .or_else(|| unit([x, y]));
+            .filter(|&v| norm(v) > 1e-5)
+            .or_else(|| (x.hypot(y) > 1e-5).then_some([x, y]));
         }
 
         if recovering {
@@ -733,11 +732,11 @@ impl Strategy {
                     .selected
                     .is_some_and(|o| o.label == "enemy" && reserve::urgent(&scene, tick, o, mode));
             if !urgent {
-                targets.aim = None;
+                targets.attack_offset = None;
             }
         }
         if conserve && rounds == Some(0) {
-            targets.aim = None;
+            targets.attack_offset = None;
         }
         if recovering
             && targets.threats.is_empty()
@@ -779,11 +778,24 @@ impl Strategy {
                 .selected
                 .filter(|o| o.label == "enemy")
                 .map(|o| o.point),
-            aim: targets.aim,
-            ability: targets.aim.map(|_| "attack"),
+            attack_offset: targets.attack_offset,
+            aim: targets.attack_offset.and_then(unit),
+            ability: targets.attack_offset.map(|_| "attack"),
             holding_ball: holding,
             target_label: targets.selected.map(|o| o.label),
             ..Default::default()
+        };
+        let damage_exit = if (!holding || tracking_ball) && !near_gas && gas.is_none() {
+            self.damage.route(
+                &scene,
+                planner,
+                health,
+                stamp,
+                targets.foe.map(|actor| actor.point),
+                self.movement.last.is_none(),
+            )
+        } else {
+            None
         };
         if !holding && let Some(name) = tick.entry.style.strip_prefix("pyla:") {
             if self.script.is_none() {
@@ -805,7 +817,7 @@ impl Strategy {
                 decision.aim = Some(*aim);
             }
             decision.script_actions = Some(output.actions);
-            if gas.is_none() && !near_gas {
+            if gas.is_none() && !near_gas && damage_exit.is_none() {
                 decision.reason = name.into();
                 decision.direction = unit(output.movement);
                 decision.ability = decision
@@ -849,21 +861,11 @@ impl Strategy {
             decision.path = path.iter().map(|&p| grid.center(p)).collect();
             return Ok(decision);
         }
-        if !holding
-            && !near_gas
-            && gas.is_none()
-            && let Some(path) = self.damage.route(
-                &scene,
-                planner,
-                health,
-                stamp,
-                targets.foe.map(|actor| actor.point),
-            )
-        {
+        if let Some(path) = damage_exit {
             decision.reason = "Leaving damage zone".into();
             decision.direction = step(&path).and_then(unit);
             decision.path = path.iter().map(|&p| grid.center(p)).collect();
-            if decision.target_label != Some("enemy") {
+            if decision.target_label != Some("enemy") || targets.ball_near {
                 decision.aim = None;
                 decision.ability = None;
                 decision.target_label = None;

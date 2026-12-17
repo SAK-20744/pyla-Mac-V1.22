@@ -514,4 +514,58 @@ mod tests {
         }
         Ok(())
     }
+
+    #[test]
+    #[ignore = "requires the built alyp-style companion"]
+    fn damage_overrides_script_movement_but_preserves_actions() -> Result<()> {
+        let mut settings = Settings::parse("[[queue]]\nbrawler='Colt'")?;
+        settings
+            .pyla_styles
+            .insert("Right".into(), "movement=(1,0)\nuse_super()".into());
+        settings.queue[0].style = "pyla:Right".into();
+        let objects = [Detection {
+            label: "player",
+            point: [0.5, 0.5],
+            score: 1.,
+            bounds: [0.4, 0.35, 0.6, 0.5],
+        }];
+        let field = Terrain {
+            w: 256,
+            h: 160,
+            data: vec![0; 256 * 160].into(),
+        };
+        let frame = Frame::bgr(640, 360, vec![0; 640 * 360 * 3])?;
+        let tick = Tick {
+            frame: &frame,
+            objects: &objects,
+            terrain: Some(&field),
+            entry: &settings.queue[0],
+            settings: &settings,
+            now: 4.,
+            captured_at: 4.,
+            mode: Mode::Showdown,
+        };
+        let mut strategy = Strategy::default();
+        assert_eq!(strategy.decide(&tick)?.direction, Some([1., 0.]));
+        let mut zone = field.clone();
+        for row in Arc::make_mut(&mut zone.data)
+            .as_chunks_mut::<256>()
+            .0
+            .iter_mut()
+            .skip(69)
+            .take(22)
+        {
+            row[123..145].fill(12);
+        }
+        let exit = strategy.decide(&Tick {
+            terrain: Some(&zone),
+            now: 4.1,
+            captured_at: 4.1,
+            ..tick
+        })?;
+        assert_eq!(exit.reason, "Leaving damage zone");
+        assert!(exit.direction.unwrap()[0] < 0.);
+        assert_eq!(exit.script_actions.unwrap(), ["super"]);
+        Ok(())
+    }
 }

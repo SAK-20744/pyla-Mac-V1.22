@@ -145,6 +145,10 @@ impl Default for Entry {
 }
 
 impl Entry {
+    pub(crate) fn is_thunder_frogs(&self) -> bool {
+        brawler_key(&self.brawler) == "thunderfrogs"
+    }
+
     pub(crate) fn safe_range(&self) -> f64 {
         if self.retreat_range > 0. {
             self.retreat_range

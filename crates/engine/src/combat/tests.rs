@@ -233,6 +233,74 @@ fn explicit_style_aims_reach_individual_touches() -> Result<()> {
 }
 
 #[test]
+fn thunder_frogs_throw_at_the_selected_range_over_cover() -> Result<()> {
+    use crate::vision::{Detection, Terrain};
+    let settings = Settings::parse("[[queue]]\nbrawler='Thunder Frogs'\nreach=0.5")?;
+    let entry = &settings.queue[0];
+    let frame = Frame::bgr(640, 360, vec![0; 640 * 360 * 3])?;
+    let mut mask = vec![0; 256 * 144];
+    for row in mask.chunks_mut(256) {
+        row[137..140].fill(1);
+    }
+    let terrain = Terrain {
+        w: 256,
+        h: 144,
+        data: mask.into(),
+    };
+    let [x, y] = settings.controls["attack"];
+    let mut control = Combat::new(&settings.controls);
+    let mut strategy = crate::strategy::Strategy::default();
+    for (at, dx, dy) in [(1., 0.48, 0.), (2., 0.15, -0.2), (3., 0.3, 0.4)] {
+        let objects = [
+            ("player", [0.5, 0.5]),
+            ("enemy", [0.5 + dx / frame.ratio(), 0.5 + dy]),
+        ]
+        .map(|(label, point)| Detection {
+            label,
+            point,
+            score: 1.,
+            bounds: [0.; 4],
+        });
+        let mut t = tick(&frame, &settings, entry);
+        t.terrain = Some(&terrain);
+        t.objects = &objects;
+        t.captured_at = at;
+        t.now = at;
+        let decision = strategy.decide(&t)?;
+        let mut touch = SimulatedTouch::default();
+        assert_eq!(control.apply(&mut touch, &decision, &t, || true)?, "attack");
+        let action = touch.actions.last().unwrap();
+        assert_eq!(action["swipe"][0], json!([x, y]));
+        assert_eq!(action["ms"], 72);
+        let [a, b]: Point = serde_json::from_value(action["swipe"][1].clone())?;
+        assert!(((a - x) * frame.ratio() / 0.09 - dx / entry.reach).abs() < 1e-6);
+        assert!(((b - y) / 0.09 - dy / entry.reach).abs() < 1e-6);
+    }
+    Ok(())
+}
+
+#[test]
+fn thunder_frogs_script_keeps_distance_and_skips_unaimed_attacks() -> Result<()> {
+    let settings = Settings::parse("[[queue]]\nbrawler='Thunder Frogs'\nreach=0.5")?;
+    let frame = Frame::bgr(24, 16, vec![0; 24 * 16 * 3])?;
+    let t = tick(&frame, &settings, &settings.queue[0]);
+    let mut touch = SimulatedTouch::default();
+    let mut control = Combat::new(&settings.controls);
+    let mut d = Decision {
+        script_actions: Some(vec!["attack".into()]),
+        ..Default::default()
+    };
+    assert_eq!(control.apply(&mut touch, &d, &t, || true)?, "Waiting");
+    assert!(touch.actions.is_empty());
+    d.script_aims = vec![Some([0., -1.])];
+    d.script_lengths = vec![Some(270.)];
+    assert_eq!(control.apply(&mut touch, &d, &t, || true)?, "attack");
+    let [x, y] = settings.controls["attack"];
+    assert_eq!(touch.actions[0]["swipe"][1], json!([x, y - 0.045]));
+    Ok(())
+}
+
+#[test]
 fn scripted_super_drags_only_with_a_target_for_spike_dynamike_and_griff() -> Result<()> {
     use crate::vision::{Detection, Terrain};
     let settings = Settings::default();

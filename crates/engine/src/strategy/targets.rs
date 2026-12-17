@@ -47,7 +47,7 @@ pub(super) struct Scene<'a> {
 
 pub(super) struct Targets<'a> {
     pub selected: Option<&'a Detection>,
-    pub aim: Option<Point>,
+    pub attack_offset: Option<Point>,
     pub threats: Vec<Point>,
     pub foe: Option<&'a Detection>,
     pub ally: Option<&'a Detection>,
@@ -185,12 +185,13 @@ impl<'a> Scene<'a> {
         let nearest = |a: &Candidate, b: &Candidate| priority(a).total_cmp(&priority(b));
         visible.sort_by(|a, b| a.rank.cmp(&b.rank).then_with(|| nearest(a, b)));
         let mut selected = None;
-        let mut aim = None;
+        let mut attack_offset = None;
         if !holding {
             for c in visible.iter().filter(|c| c.distance <= entry.reach) {
                 let first = selected.is_none();
                 selected.get_or_insert(c.actor);
-                aim = if let Some((actor, interval, velocity)) = tracked
+                let direct = (c.distance > 1e-5).then_some(c.offset);
+                attack_offset = if let Some((actor, interval, velocity)) = tracked
                     && first
                     && entry.projectile_speed > 0.
                     && std::ptr::eq(actor, c.actor)
@@ -203,12 +204,20 @@ impl<'a> Scene<'a> {
                             p.iter().all(|v| (0.0..=1.0).contains(v))
                                 && (entry.lob || self.mask.clear(origin, p, false))
                         })
-                        .and_then(unit)
-                        .or_else(|| tick.team_support().then(|| unit(c.offset)).flatten())
+                        .filter(|&v| norm(v) > 1e-5)
+                        .or_else(|| {
+                            // Don't switch a ranged throw to a nearby box when
+                            // the target's predicted position just left range.
+                            if tick.team_support() || entry.is_thunder_frogs() {
+                                direct
+                            } else {
+                                None
+                            }
+                        })
                 } else {
-                    unit(c.offset)
+                    direct
                 };
-                if aim.is_some() {
+                if attack_offset.is_some() {
                     selected = Some(c.actor);
                     break;
                 }
@@ -218,7 +227,7 @@ impl<'a> Scene<'a> {
         visible.sort_by(nearest);
         Targets {
             selected,
-            aim,
+            attack_offset,
             ball_near,
             threats: visible.into_iter().map(|c| c.actor.point).collect(),
             foe: foe.map(|(_, o)| o),
