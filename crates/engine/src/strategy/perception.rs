@@ -6,6 +6,7 @@ use crate::frame::Frame;
 pub(super) struct Perception {
     last: Option<(Frame, f64)>,
     pub camera: Point,
+    pub frame_pan: Point,
     pub enemies: Vec<Track>,
     pub allies: Vec<Track>,
     pub bushes: super::bushes::Memory,
@@ -301,6 +302,7 @@ impl Perception {
             // Keep IDs unique across discontinuities in a running script.
             self.reset()
         }
+        self.frame_pan = pan;
         self.last = Some((f.clone(), stamp));
         for (v, d) in self.camera.iter_mut().zip(pan) {
             *v += d

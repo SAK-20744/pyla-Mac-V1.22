@@ -125,6 +125,8 @@ impl Tick<'_> {
 pub struct Strategy {
     tracker: Tracker,
     cube: Option<(Point, f64)>,
+    ally_anchor: Option<(Point, f64)>,
+    spline_cache: spline::Cache,
     senses: perception::Perception,
     reserve: reserve::Reserve,
     duel: duel::Duel,
@@ -543,6 +545,7 @@ impl Strategy {
     pub fn decide_for_mode(&mut self, tick: &Tick, mode: &str) -> Result<Decision> {
         let previous_heading = self.movement.heading.take();
         let previous_cube = self.cube.take();
+        let previous_ally = self.ally_anchor.take();
         if self.script.as_ref().is_some_and(|s| !s.matches(tick)) {
             self.script = None;
         }
@@ -910,6 +913,42 @@ impl Strategy {
             holding,
             objective.as_ref(),
         );
+        if tick.settings.spline_paths
+            && tick.mode == Mode::TeamShowdown
+            && !retreat
+            && !holding
+            && !recovering
+            && gas.is_none()
+            && !near_gas
+            && matches!(dest.1, "Moving toward an ally" | "Exploring")
+        {
+            let prior = previous_ally.filter(|(_, at)| (0.0..=0.35).contains(&(stamp - at)));
+            let pan = if enhanced || remember {
+                self.senses.frame_pan
+            } else {
+                [0.; 2]
+            };
+            let prior = prior.map(|(p, at)| ([p[0] + pan[0] / ratio, p[1] + pan[1]], at));
+            self.ally_anchor = if let Some(ally) = targets.ally {
+                let point = prior
+                    .map(|(p, _)| p)
+                    .filter(|&p| norm(relative(p, ally.point, ratio)) < 0.025)
+                    .unwrap_or(ally.point);
+                Some((point, stamp))
+            } else {
+                prior
+            };
+            if let Some((p, _)) = self.ally_anchor
+                && p.iter().all(|v| (0.0..1.).contains(v))
+                && !exposed_approach(&scene, tick, p)
+            {
+                dest = if scene.distance(p) > 0.18 {
+                    Destination(p, "Moving toward an ally")
+                } else {
+                    Destination(pos, "Guarding position")
+                };
+            }
+        }
         if retreat && !visible_threat {
             dest.1 = "Avoiding last known bush position";
         }
@@ -1028,9 +1067,13 @@ impl Strategy {
             dest = Destination(pos, "Waiting for portal");
         }
         let field = pickup_grid.as_deref().unwrap_or(&grid);
-        let curve = (tick.settings.spline_paths && !retreat && !near_gas && gas.is_none())
-            .then(|| spline::route(field, &scene, &path))
-            .flatten();
+        let curve = if tick.settings.spline_paths && !retreat && !near_gas && gas.is_none() {
+            self.spline_cache
+                .plan(pickup_grid.as_ref().unwrap_or(&grid), &scene, &path, stamp)
+        } else {
+            self.spline_cache = Default::default();
+            None
+        };
         decision.direction = if let Some(points) = &curve {
             spline::direction(field, &scene, points)
         } else if tick.settings.smooth_movement && gas.is_none() {

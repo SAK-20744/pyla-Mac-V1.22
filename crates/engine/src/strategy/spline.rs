@@ -139,6 +139,49 @@ pub(super) fn route(grid: &Grid, scene: &Scene, path: &[Cell]) -> Option<Vec<Poi
     Some(points)
 }
 
+#[derive(Default)]
+pub(super) struct Cache(Option<CachedRoute>);
+
+struct CachedRoute {
+    at: f64,
+    origin: Point,
+    grid: std::sync::Arc<Grid>,
+    terrain: std::sync::Arc<Vec<u8>>,
+    path: super::Path,
+    points: Option<Vec<Point>>,
+}
+
+impl Cache {
+    pub fn plan(
+        &mut self,
+        grid: &std::sync::Arc<Grid>,
+        scene: &Scene,
+        path: &super::Path,
+        at: f64,
+    ) -> Option<Vec<Point>> {
+        use std::sync::Arc;
+        if let Some(old) = &self.0
+            && (0.0..=0.20).contains(&(at - old.at))
+            && old.origin == scene.player.point
+            && Arc::ptr_eq(grid, &old.grid)
+            && Arc::ptr_eq(&scene.mask.data, &old.terrain)
+            && (Arc::ptr_eq(path, &old.path) || path == &old.path)
+        {
+            return old.points.clone();
+        }
+        let points = route(grid, scene, path);
+        self.0 = Some(CachedRoute {
+            at,
+            origin: scene.player.point,
+            grid: grid.clone(),
+            terrain: scene.mask.data.clone(),
+            path: path.clone(),
+            points: points.clone(),
+        });
+        points
+    }
+}
+
 pub(super) fn direction(grid: &Grid, scene: &Scene, points: &[Point]) -> Option<Point> {
     let mut heading = None;
     for &p in points.iter().skip(1) {

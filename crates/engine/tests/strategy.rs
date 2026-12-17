@@ -300,6 +300,23 @@ impl Duo {
 }
 
 #[test]
+fn spline_follow_bridges_a_missed_ally_and_holds_nearby() -> anyhow::Result<()> {
+    let mut game = Duo::new()?;
+    game.settings.spline_paths = true;
+    assert_eq!(
+        game.tick(1., &[("teammate", 0.70)])?.reason,
+        "Moving toward an ally"
+    );
+    assert_eq!(game.tick(1.1, &[])?.reason, "Moving toward an ally");
+    assert_eq!(game.tick(1.5, &[])?.reason, "Exploring");
+    assert_eq!(
+        game.tick(1.6, &[("teammate", 0.54)])?.reason,
+        "Guarding position"
+    );
+    Ok(())
+}
+
+#[test]
 fn support_fires_at_clear_target_when_lead_exceeds_reach() -> anyhow::Result<()> {
     let mut duo = Duo::new()?;
     duo.tick(1., &[("enemy", 0.72)])?;

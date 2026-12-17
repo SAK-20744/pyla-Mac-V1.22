@@ -73,7 +73,11 @@ impl Tracker {
         });
         let mut targets = scene.select(tick, holding, tracking);
         let enemy = targets.selected.filter(|o| o.label == "enemy");
-        self.target = enemy.map(|o| (o.point, stamp));
+        self.target = enemy.map(|o| (o.point, stamp)).or_else(|| {
+            self.target.filter(|(_, at)| {
+                tick.settings.spline_paths && !holding && (0.0..=0.25).contains(&(stamp - at))
+            })
+        });
         let last = self.approach.take();
         if tick.team_support()
             && let Some(enemy) = enemy

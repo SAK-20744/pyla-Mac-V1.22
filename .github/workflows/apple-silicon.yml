@@ -36,6 +36,8 @@ jobs:
       - run: python3 -m unittest discover -s tools -p "test_analyze_session_log.py" -v
       - run: python3 tools/motion_simulation.py -v
       - run: cargo xtask test
+        env:
+          ALYP_UI_TEST_ON_HOSTED_RUNNER: '1'
       - run: cargo xtask package
       - name: Test desktop startup and history migration from the downloadable ZIP
         run: |
@@ -56,8 +58,13 @@ jobs:
           if-no-files-found: error
           compression-level: 0
 
+  hosted-ui:
+    uses: ./.github/workflows/macos.yml
+    with:
+      check_only: true
+
   publish:
-    needs: build
+    needs: [build, hosted-ui]
     runs-on: ubuntu-latest
     permissions:
       contents: write

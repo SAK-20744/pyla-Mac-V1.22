@@ -119,7 +119,7 @@ fn test(directml: bool) -> Result<()> {
     } else {
         check.env_remove("ALYP_TEST_DML");
     }
-    run(check.args([
+    check.args([
         "test",
         "--locked",
         "--workspace",
@@ -127,7 +127,11 @@ fn test(directml: bool) -> Result<()> {
         "--",
         "--include-ignored",
         "--test-threads=2",
-    ]))
+    ]);
+    if env::var_os("ALYP_UI_TEST_ON_HOSTED_RUNNER").is_some() {
+        check.args(["--skip", "desktop_layout_and_preferences"]);
+    }
+    run(&mut check)
 }
 
 fn build_desktop(target: &Path) -> Result<()> {
