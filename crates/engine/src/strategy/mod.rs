@@ -251,6 +251,38 @@ fn step(path: &[Cell]) -> Option<Point> {
     Some([b[0] as f64 - a[0] as f64, b[1] as f64 - a[1] as f64])
 }
 
+// An accidental teleport can leave us holding position on the destination pad.
+// Search only nearby dry ground, using the active brawler's movement mask.
+fn portal_exit(scene: &Scene, planner: &mut Planner) -> Option<Path> {
+    let grid = &planner.grid;
+    let pos = scene.player.point;
+    let origin = grid.cell(pos);
+    let mask = scene.mask;
+    let x = ((pos[0] * mask.w as f64) as usize).min(mask.w - 1);
+    let y = ((pos[1] * mask.h as f64) as usize).min(mask.h - 1);
+    if mask.at(x, y) != 8 {
+        return None;
+    }
+    let [cx, cy] = origin;
+    let mut exits = Vec::new();
+    for y in cy.saturating_sub(5)..=(cy + 5).min(grid.h - 1) {
+        for x in cx.saturating_sub(5)..=(cx + 5).min(grid.w - 1) {
+            let p = [x, y];
+            if p != origin && grid.safe_ground(p) && grid.gas_distance(p) > gas::MARGIN {
+                exits.push(p);
+            }
+        }
+    }
+    let path = planner.find(origin, Route::Nearest(exits));
+    let grid = &planner.grid;
+    let safe = path.iter().skip(1).all(|&p| {
+        grid.cost(p) <= 5.0001
+            && grid.gas_distance(p) > gas::MARGIN
+            && !damage::marked(scene, grid.center(p))
+    });
+    (safe && (2..=8).contains(&path.len())).then_some(path)
+}
+
 impl Strategy {
     pub(crate) fn leave_match(&mut self) {
         *self = Self::default();
@@ -533,8 +565,21 @@ impl Strategy {
         } else {
             movement_path(planner, &scene, objective, dest, decision.aim)
         };
+        let mut leaving_pad = false;
+        if tick.mode.showdown()
+            && !near_gas
+            && gas.is_none()
+            && path.len() < 2
+            && let Some(exit) = portal_exit(&scene, planner)
+        {
+            path = exit;
+            leaving_pad = true;
+            self.cube = None;
+            self.pickups = None;
+            self.movement = Movement::default();
+        }
         let field = pickup_grid.as_deref().unwrap_or(&grid);
-        decision.direction = if tick.settings.smooth_movement && gas.is_none() {
+        decision.direction = if tick.settings.smooth_movement && gas.is_none() && !leaving_pad {
             steering::direction(field, &scene, &path, (!retreat).then_some(dest.0))
         } else {
             step(&path).and_then(unit)
@@ -543,6 +588,7 @@ impl Strategy {
             && !retreat
             && !near_gas
             && gas.is_none()
+            && !leaving_pad
             && let Some(desired) = decision.direction
         {
             let heading = steering::Heading::update(
@@ -599,7 +645,11 @@ impl Strategy {
                 path = Arc::default();
             }
         }
-        decision.reason = dest.1.label().into();
+        decision.reason = if leaving_pad && !path.is_empty() && gas.is_none() {
+            "Leaving portal".into()
+        } else {
+            dest.1.label().into()
+        };
         decision.path = path.iter().map(|&p| grid.center(p)).collect();
         Ok(decision)
     }

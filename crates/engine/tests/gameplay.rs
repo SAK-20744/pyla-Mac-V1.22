@@ -395,6 +395,25 @@ fn support_abandons_a_remembered_cube_when_the_lane_becomes_exposed() -> anyhow:
 }
 
 #[test]
+fn idle_after_teleport_leaves_the_pad_away_from_water() -> anyhow::Result<()> {
+    let mut game = Duo::new()?;
+    game.settings.queue[0].style = "custom".into();
+    game.settings.custom_priorities[0] = "hold".into();
+    assert!(game.tick(1., &[])?.direction.is_none());
+    for row in Arc::make_mut(&mut game.terrain.data).chunks_mut(256) {
+        row[122..134].fill(8);
+        row[134..].fill(4);
+    }
+    let exit = game.tick(1.1, &[])?;
+    assert_eq!(exit.reason, "Leaving portal");
+    assert!(exit.direction.unwrap()[0] < 0.);
+    assert!(exit.path.last().unwrap()[0] < 122. / 256.);
+    Arc::make_mut(&mut game.terrain.data).fill(0);
+    assert!(game.tick(1.2, &[])?.direction.is_none());
+    Ok(())
+}
+
+#[test]
 fn water_route_changes_with_the_active_brawler_on_the_same_frame() -> anyhow::Result<()> {
     let mut duo = Duo::new()?;
     for row in Arc::make_mut(&mut duo.terrain.data).chunks_mut(256) {
