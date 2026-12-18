@@ -49,8 +49,11 @@ pub fn import(folder: &Path) -> Result<Settings> {
                 ("bot_config", "gamemode_elements_confidence") => {
                     ("objective_confidence", json!(numeric()?))
                 }
-                ("bot_config", "play_again_on_win") => (
-                    "play_again_on_win",
+                ("bot_config", "minimum_attack_delay") => {
+                    ("minimum_attack_delay", json!(numeric()?))
+                }
+                ("bot_config", "play_again_on_win" | "read_badges") => (
+                    key.as_str(),
                     match v.as_str() {
                         Some("yes") => json!(true),
                         Some("no") => json!(false),
@@ -107,7 +110,7 @@ mod tests {
         )?;
         fs::write(
             root.join("bot_config.toml"),
-            "entity_detection_confidence=0.7\ngamemode_elements_confidence=0.5\nplay_again_on_win='yes'\ncurrent_playstyle='private'",
+            "entity_detection_confidence=0.7\ngamemode_elements_confidence=0.5\nplay_again_on_win='yes'\ncurrent_playstyle='private'\nread_badges=true\nminimum_attack_delay=0.5",
         )?;
         fs::write(root.join("debug_settings.toml"), "capture_bitrate_mbps=8.0")?;
         fs::write(
@@ -126,6 +129,8 @@ mod tests {
         assert_eq!(s.no_detections_restart, 42);
         assert_eq!(s.objective_confidence, Some(0.5));
         assert!(s.play_again_on_win);
+        assert!(s.read_badges);
+        assert_eq!(s.minimum_attack_delay, 0.5);
         let raw = s.save(None)?;
         assert!(!raw.contains("private"));
         assert_eq!(s, Settings::parse(&raw)?);
@@ -140,6 +145,8 @@ mod tests {
             "gamemode_elements_confidence=1.1",
             "entity_detection_confidence=nan",
             "play_again_on_win='maybe'",
+            "read_badges='maybe'",
+            "minimum_attack_delay=-1",
         ] {
             fs::write(dir.path().join("bot_config.toml"), bad)?;
             assert!(import(dir.path()).is_err());

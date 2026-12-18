@@ -1,4 +1,4 @@
-use super::{Mode, Scene, Tick};
+use super::{Mode, Planner, Scene, Tick, navigation};
 use crate::{
     child::{Lines, companion},
     files, hud,
@@ -174,6 +174,13 @@ fn local_speed(path: &Path, brawler: &str) -> Result<Option<u64>> {
     Ok(Some(speed))
 }
 
+#[derive(serde::Deserialize)]
+pub(super) struct Output {
+    pub movement: Point,
+    pub actions: Vec<String>,
+    #[serde(default)]
+    pub aims: Vec<Option<Point>>,
+}
 pub(super) struct Style {
     speed: Option<u64>,
     worker: Lines,
@@ -209,11 +216,25 @@ impl Style {
             && tick.entry.style.strip_prefix("pyla:") == Some(self.name.as_str())
             && tick.settings.pyla_styles.get(&self.name) == Some(&self.source)
     }
-    pub fn run(&mut self, tick: &Tick, scene: &Scene) -> Result<(Point, Vec<String>)> {
-        self.invoke(tick, scene)
+    pub fn run(
+        &mut self,
+        tick: &Tick,
+        scene: &Scene,
+        planner: &mut Planner,
+        senses: &super::perception::Perception,
+        mode: &str,
+    ) -> Result<Output> {
+        self.invoke(tick, scene, planner, senses, mode)
             .map_err(|e| anyhow::anyhow!("Playstyle {}: {e}", self.name))
     }
-    fn invoke(&mut self, tick: &Tick, scene: &Scene) -> Result<(Point, Vec<String>)> {
+    fn invoke(
+        &mut self,
+        tick: &Tick,
+        scene: &Scene,
+        planner: &mut Planner,
+        senses: &super::perception::Perception,
+        mode: &str,
+    ) -> Result<Output> {
         let entry = tick.entry;
         let width = 1080. * scene.ratio;
         let bounds = |d: &Detection| {
@@ -250,7 +271,51 @@ impl Style {
         if let Some(speed) = self.speed {
             info["speed"] = json!(speed);
         }
+        info["projectile_speed"] = json!(entry.projectile_speed * 6000.);
+        let shots = senses
+            .shots
+            .iter()
+            .filter(|s| s.confirmed())
+            .map(|s| {
+                json!({
+                    "id": s.id,
+                    "point": s.pos.map(|v| v * 1080.),
+                    "velocity": s.velocity.map(|v| v * 20.),
+                    "radius": 0.22,
+                    "team": "enemy"
+                })
+            })
+            .collect::<Vec<_>>();
+        let enemies = senses
+            .enemies
+            .iter()
+            .map(|s| {
+                json!({
+                    "id": s.id,
+                    "point": s.pos.map(|v| v * 1080.),
+                    "motion": s.velocity.map(|v| v * 36.)
+                })
+            })
+            .collect::<Vec<_>>();
+        let mode = if mode == "auto" && tick.mode.showdown() {
+            "showdown"
+        } else {
+            mode
+        };
         let mut context = json!({
+            "style_options": tick.settings.pyla_options.get(&self.name),
+            "ground": [
+                scene.player.point[0] * width, scene.player.point[1] * 1080.,
+                senses.camera[0] * 1080., senses.camera[1] * 1080.
+            ],
+            "observations": {
+                "mode": mode,
+                "shots": shots,
+                "enemies": enemies,
+                "health": senses.health,
+                "delay": tick.settings.aim_delay_ms as f64 / 1000.,
+                "range": entry.reach * 1080.
+            },
             "frame_received_at": tick.captured_at,
             "now": tick.now,
             "width": width,
@@ -260,8 +325,9 @@ impl Style {
         });
         for label in ["power_cube", "box", "teammate_indicator", "ball"] {
             let mut points = Vec::new();
-            if (label == "ball" && tick.mode == Mode::Ball)
-                || (label != "ball" && tick.mode.showdown())
+            if label == "teammate_indicator"
+                || label == "ball" && tick.mode == Mode::Ball
+                || matches!(label, "power_cube" | "box") && tick.mode.showdown()
             {
                 points.extend(
                     scene
@@ -322,7 +388,11 @@ impl Style {
         let mut cache: Vec<([f64; 2], Value)> = Vec::new();
         loop {
             let reply = response(&mut self.worker, deadline)?;
-            if let Some(gas) = reply.get("gas") {
+            if let Some(args) = reply.get("nav") {
+                let result =
+                    navigation::query(planner, scene, tick, serde_json::from_value(args.clone())?)?;
+                self.worker.send(&result)?;
+            } else if let Some(gas) = reply.get("gas") {
                 let params: [f64; 2] = serde_json::from_value(gas.clone())?;
                 if let Some((_, counts)) = cache.iter().find(|(k, _)| *k == params) {
                     self.worker.send(counts)?;
@@ -334,10 +404,7 @@ impl Style {
                     }
                 }
             } else {
-                return Ok((
-                    serde_json::from_value(reply["movement"].clone())?,
-                    serde_json::from_value(reply["actions"].clone())?,
-                ));
+                return Ok(serde_json::from_value(reply)?);
             }
         }
     }
@@ -385,7 +452,12 @@ mod tests {
     fn real_worker_keeps_state_and_answers_gas_requests() -> Result<()> {
         let file = tempfile::tempdir()?;
         let path = file.path().join("style.pyla");
-        let body = "assert options.get('example', True)\n\
+        let body = "assert options.get('example') == 7\n\
+                    assert is_safe_landing((1200,540)) and not is_safe_landing((-10,540))\n\
+                    assert escape_poison_gas() is None\n\
+                    assert move_towards((1200,540))[0] > 0\n\
+                    assert find_path((1200,540))[-1] == (1200,540)\n\
+                    assert screen_point(world_point((1080,540))) == (1080,540)\n\
                     assert find_power_cubes() == [(960.0,540.0),(480.0,540.0)]\n\
                     assert find_ball() is None and find_boxes() == []\n\
                     assert find_teammate_indicators() == [] and not is_in_bush((960,540))\n\
@@ -397,6 +469,11 @@ mod tests {
         assert_eq!(imported["code"], body);
         let mut settings = Settings::parse("[[queue]]\nbrawler='Colt'")?;
         settings.pyla_styles.insert("Demo".into(), body.into());
+        settings
+            .pyla_options
+            .entry("Demo".into())
+            .or_default()
+            .insert("example".into(), json!(7));
         settings.queue[0].style = "pyla:Demo".into();
         let player = Detection {
             label: "player",
@@ -458,6 +535,60 @@ mod tests {
             let [x, y] = action.direction.unwrap();
             assert!((x / y - n as f64 / 4.).abs() < 1e-10);
         }
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires the built alyp-style companion"]
+    fn damage_overrides_script_movement_but_preserves_actions() -> Result<()> {
+        let mut settings = Settings::parse("[[queue]]\nbrawler='Colt'")?;
+        settings
+            .pyla_styles
+            .insert("Right".into(), "movement=(1,0)\nuse_super()".into());
+        settings.queue[0].style = "pyla:Right".into();
+        let objects = [Detection {
+            label: "player",
+            point: [0.5, 0.5],
+            score: 1.,
+            bounds: [0.4, 0.35, 0.6, 0.5],
+        }];
+        let field = Terrain {
+            w: 256,
+            h: 160,
+            data: vec![0; 256 * 160].into(),
+        };
+        let frame = Frame::bgr(640, 360, vec![0; 640 * 360 * 3])?;
+        let tick = Tick {
+            frame: &frame,
+            objects: &objects,
+            terrain: Some(&field),
+            entry: &settings.queue[0],
+            settings: &settings,
+            now: 4.,
+            captured_at: 4.,
+            mode: Mode::Showdown,
+        };
+        let mut strategy = Strategy::default();
+        assert_eq!(strategy.decide(&tick)?.direction, Some([1., 0.]));
+        let mut zone = field.clone();
+        for row in Arc::make_mut(&mut zone.data)
+            .as_chunks_mut::<256>()
+            .0
+            .iter_mut()
+            .skip(69)
+            .take(22)
+        {
+            row[123..145].fill(12);
+        }
+        let exit = strategy.decide(&Tick {
+            terrain: Some(&zone),
+            now: 4.1,
+            captured_at: 4.1,
+            ..tick
+        })?;
+        assert_eq!(exit.reason, "Leaving damage zone");
+        assert!(exit.direction.unwrap()[0] < 0.);
+        assert_eq!(exit.script_actions.unwrap(), ["super"]);
         Ok(())
     }
 }

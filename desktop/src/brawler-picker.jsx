@@ -309,7 +309,7 @@ function QueueTargets({ selected, rows, queuedIndex, queued, add }) {
         disabled={targetRequired}
         onClick={() => {
           add({
-            ...(queued ?? selected.combat),
+            ...queued,
             ...draft,
             brawler: selected.name,
           });

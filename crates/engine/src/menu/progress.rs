@@ -289,24 +289,19 @@ impl<R: Recognition> Menu<R> {
         let group = screen.map_or("", |s| s.group.as_str());
         let mut lobby = self.lobby.clone();
         let result = group == "result";
-        let can_repeat = self
-            .rematch
-            .is_some_and(|(entry, _)| entry == self.matches.progress.index)
-            && now - lobby.at >= if result { 3. } else { 1.2 };
-        let again = if can_repeat && self.rematch.is_some_and(|(_, time)| now - time <= 8.) {
-            words::play_again(words)
-        } else {
-            None
-        };
-        let mut action = if can_repeat && (result || again.is_some()) {
-            let point = if result {
-                Some([1300. / 1920., 990. / 1080.])
-            } else {
-                again
-            };
-            lobby.action(now, "Play again after win", point)
+        let again = words::play_again(words);
+        let can_repeat = self.rematch.is_some_and(|(entry, time)| {
+            entry == self.matches.progress.index && (0.0..=8.).contains(&(now - time))
+        }) && (result || transition)
+            && !self.matches.complete()
+            && self.matches.entry().trophies == 0
+            && now - lobby.at >= 1.2;
+        let mut action = if can_repeat && let Some(point) = again {
+            lobby.action(now, "Play again after win", Some(point))
+        } else if self.rematch_started.is_some() && (transition || result) {
+            Action::status("Waiting for match to start")
         } else if result {
-            if self.rematch_started.is_none() && now - lobby.at >= 3. {
+            if now - lobby.at >= 3. {
                 lobby.action(now, "Dismiss results", screen.and_then(|s| s.point))
             } else {
                 Action::status("Dismiss results")
@@ -337,6 +332,7 @@ impl<R: Recognition> Menu<R> {
         if screen.is_none()
             && self.outcome.is_none()
             && home.is_none()
+            && again.is_none()
             && !self.matches.complete()
             && self.matches.start.is_none()
             && self.matches.pending_trophies.is_none()
@@ -604,7 +600,8 @@ impl<R: Recognition> Menu<R> {
                 "Friendly battles do not award trophies. Use a match or win target.".into();
             return Ok(false);
         }
-        if self.in_lobby || returning {
+        if self.in_lobby || returning || self.outcome.as_deref().is_some_and(|value| !is_win(value))
+        {
             self.rematch = None;
         } else if self.matches.settings.play_again_on_win
             && !self.reconnecting

@@ -1,5 +1,5 @@
 use super::{hash::digest, is_win, migrate, prestige::Prestige};
-use crate::settings::{ABILITIES, Entry, GAME_MODES, Settings, TRIO, brawler_key};
+use crate::settings::{ABILITIES, CATALOG, Entry, GAME_MODES, Settings, TRIO, brawler_key};
 use anyhow::Result;
 use chrono::{SecondsFormat, Utc};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -76,10 +76,13 @@ fn targets(settings: &Settings, normalize: bool) -> String {
     format!("{prefix}{}", digest(Value::Array(items)))
 }
 
-fn previous_hashes(settings: &Settings) -> [String; 3] {
+fn previous_hashes(settings: &Settings) -> Vec<String> {
     let trio = settings.game_mode == TRIO;
     let mut profile = json!(settings.queue);
     for entry in profile.as_array_mut().unwrap() {
+        let fields = entry.as_object_mut().unwrap();
+        fields.remove("gadget_mode");
+        fields.remove("gadget_range");
         entry[TRIO] = trio.into();
         for key in ["projectile_speed", "hold_seconds", "retreat_range"] {
             if entry[key] == 0.0 {
@@ -87,24 +90,54 @@ fn previous_hashes(settings: &Settings) -> [String; 3] {
             }
         }
     }
-    let old = digest(profile.clone());
-    for entry in profile.as_array_mut().unwrap() {
-        if entry["abilities"] == json!(ABILITIES) {
-            entry["abilities"] = json!([]);
+    let mut hashes = vec![targets(settings, false)];
+    let mut add = |mut queue: Value| {
+        hashes.push(digest(queue.clone()));
+        for entry in queue.as_array_mut().unwrap() {
+            if entry["abilities"] == json!(ABILITIES) {
+                entry["abilities"] = json!([]);
+            }
+        }
+        hashes.push(digest(queue));
+    };
+    add(profile.clone());
+    let mut had_preset = false;
+    for (entry, brawler) in profile
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .zip(&settings.queue)
+    {
+        let key = brawler_key(&brawler.brawler);
+        if brawler.super_lob && matches!(key.as_str(), "dynamike" | "amber") {
+            entry["super_lob"] = false.into();
+            had_preset = true;
+        }
+        if brawler.projectile_speed > 0.
+            && CATALOG
+                .get(&key)
+                .is_some_and(|row| row["combat"]["projectile_speed"] == brawler.projectile_speed)
+        {
+            had_preset = true;
+            entry["projectile_speed"] = 0.into();
         }
     }
-    [targets(settings, false), old, digest(profile)]
+    if had_preset {
+        add(profile);
+    }
+    hashes
 }
 
 impl Checkpoint {
     fn restore(db: &Connection, s: &Settings, serial: &str) -> Result<(Option<Self>, Progress)> {
+        let has_saved_queue = || {
+            db.prepare(
+                "SELECT 1 FROM queue_progress WHERE serial=? AND tag=? AND package=? LIMIT 1",
+            )?
+            .exists(params![serial, s.player_tag, s.package])
+        };
         if !s.resume_queue {
-            if db
-                .prepare(
-                    "SELECT 1 FROM queue_progress WHERE serial=? AND tag=? AND package=? LIMIT 1",
-                )?
-                .exists(params![serial, s.player_tag, s.package])?
-            {
+            if has_saved_queue()? {
                 db.execute(
                     "DELETE FROM queue_progress WHERE serial=? AND tag=? AND package=?",
                     params![serial, s.player_tag, s.package],
@@ -132,7 +165,7 @@ impl Checkpoint {
                 .optional()
         };
         let mut progress = read(&checkpoint.hash)?;
-        if progress.is_none() {
+        if progress.is_none() && has_saved_queue()? {
             for hash in previous_hashes(s) {
                 if let Some(record) = read(&hash)? {
                     let tx = db.unchecked_transaction()?;
@@ -484,6 +517,48 @@ mod tests {
         assert_eq!(goal_message("Bull", "wins", 1), "Bull won 1 match");
         assert_eq!(goal_message("Colt", "trophies", 1), "Colt reached 1 trophy");
     }
+    #[test]
+    fn restores_checkpoint_from_before_gadgets_and_projectile_presets() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let db = open(dir.path())?;
+        let expected = Progress {
+            index: 0,
+            count: 4,
+            wins: 2,
+        };
+        for (name, old_hash) in [
+            (
+                "Pam",
+                "0fd7e2ca6877133d25d6e775cf064f3219653714c5859edc0228d883f5f98695",
+            ),
+            (
+                "Dynamike",
+                "0232e34f02d4173c7158c6065d9edc549af1c358deea16bedfc1580f1f5c014e",
+            ),
+            (
+                "Amber",
+                "679f0f4a9d85dd6e3b352b61984a978f420f5e25d1084a1a975f40828de16d7e",
+            ),
+        ] {
+            let s = Settings::parse(&format!(
+                "resume_queue=true\n[[queue]]\nbrawler='{name}'\nwins=3"
+            ))?;
+            assert!(s.queue[0].projectile_speed > 0.);
+            db.execute(
+                "INSERT INTO queue_progress VALUES(?,?,?,?,0,4,2)",
+                params![name, s.player_tag, s.package, old_hash],
+            )?;
+            assert_eq!(Checkpoint::restore(&db, &s, name)?.1, expected, "{name}");
+            let stored: String = db.query_row(
+                "SELECT queue_hash FROM queue_progress WHERE serial=?",
+                [name],
+                |row| row.get(0),
+            )?;
+            assert_eq!(stored, targets(&s, true));
+        }
+        Ok(())
+    }
+
     #[test]
     fn resumes_legacy_progress_and_stops_at_absolute_trophy_goal() -> Result<()> {
         let dir = tempfile::tempdir()?;

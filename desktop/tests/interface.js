@@ -44,6 +44,30 @@ async (session) => {
       "Misaligned heading in " + heading.textContent);
     check(body.width > bounds.width - 64, "Unused space in " + heading.textContent);
   };
+  const checkCombatEditor = async () => {
+    const mode = '.queue-editor [aria-label="Gadget aiming"]';
+    const gadget = '.queue-editor [role="checkbox"][aria-label="Gadget"]';
+    const range = () => byName(".queue-editor label", "Gadget range")?.querySelector("input");
+    const target = () => find("#queue-target-1").textContent;
+    const goal = target();
+    find("#queue-entry-1").click();
+    await until(() => find(".queue-editor"), "Cannot edit Jessie");
+    byName(".queue-editor button", "Combat settings").click();
+    await until(() => find(mode)?.offsetHeight, "Missing gadget settings");
+    check(find(mode).textContent.trim() === "Automatic" && !range(), "Wrong gadget defaults");
+    await choose(mode, "Place at target");
+    await until(range, "Missing placement range");
+    fill(range(), "0.38");
+    find(gadget).click();
+    await until(() => !find(mode) && !range(), "Disabled gadget still has controls");
+    find(gadget).click();
+    await until(() => range()?.value === "0.38", "Re-enabling lost the gadget range");
+    byName(".queue-editor button", "Use brawler defaults").click();
+    await until(() => find(mode)?.textContent.trim() === "Automatic" && !range(), "Gadget did not reset");
+    check(target() === goal, "Resetting combat changed the queue target");
+    find("#queue-entry-1").click();
+    await until(() => !find(".queue-editor"), "Cannot close combat editor");
+  };
   const checkEmptyQueue = async (navigate) => {
     const clear = byName(".queue-dock button", "Clear queue");
     const cancel = () => byName(".confirm-dialog button", "Cancel");
@@ -461,6 +485,7 @@ async (session) => {
     if (!session) byName(".push-preview button", "Replace current queue").click();
     await until(() => find(".push-status"), "Queue not restored");
     await navigate("Brawlers");
+    if (!session) await checkCombatEditor();
     const save = byName("button", "Save");
     check(save, "Missing save button");
     save.click();

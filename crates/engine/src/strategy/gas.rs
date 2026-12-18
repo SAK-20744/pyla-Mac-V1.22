@@ -45,6 +45,11 @@ pub(super) fn clearance(mask: &Terrain, w: usize, h: usize) -> Vec<u8> {
     if !connected || !field.contains(&SAFE) {
         return Vec::new();
     }
+    propagate(&mut field, w);
+    field
+}
+
+pub(super) fn propagate(field: &mut [u8], w: usize) {
     for i in 0..field.len() {
         if i >= w {
             field[i] = field[i].min(field[i - w] + 1);
@@ -61,7 +66,6 @@ pub(super) fn clearance(mask: &Terrain, w: usize, h: usize) -> Vec<u8> {
             field[i] = field[i].min(field[i + 1] + 1);
         }
     }
-    field
 }
 
 impl Grid {
@@ -129,6 +133,20 @@ mod tests {
                 mode,
             })
             .unwrap()
+    }
+
+    #[test]
+    fn a_cube_inside_the_storm_never_delays_escape() {
+        let map = terrain(|x, _| if x >= 72 { GAS } else { 0 });
+        for mode in [Mode::Showdown, Mode::TeamShowdown] {
+            let mut strategy = Strategy::default();
+            for (at, x) in [(1., 71), (1.1, 72), (1.4, 73), (1.6, 71)] {
+                let decision = plan(&mut strategy, &map, [x, 20], mode, at);
+                assert_eq!(decision.reason, "Avoiding Showdown gas");
+                assert!(decision.direction.is_some_and(|d| d[0] < 0.));
+                strategy.movement(decision.direction, at);
+            }
+        }
     }
 
     #[test]

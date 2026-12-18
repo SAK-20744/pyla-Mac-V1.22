@@ -288,7 +288,7 @@ impl Game {
             mode: Mode::resolve(&game_mode, battle && menu.in_showdown(&objects), &objects),
         };
         let decision_start = Instant::now();
-        let decision = self.strategy.decide(&tick)?;
+        let decision = self.strategy.decide_for_mode(&tick, &game_mode)?;
         let decision_ms = elapsed(decision_start);
         device.cancel.check()?;
         let state;

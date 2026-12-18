@@ -617,12 +617,50 @@ fn explicit_mode_survives_other_titles_and_each_result_advances_once() -> Result
 }
 
 #[test]
+fn trio_second_place_uses_visible_rematch_button() -> Result<()> {
+    let (mut m, frame, mut controls) = from_profile(
+        "game_mode='trio_showdown'\nplay_again_on_win=true\n[[queue]]\nbrawler='Eve'\nwins=2",
+    )?;
+    m.matches.battle(0., "Eve", TRIO);
+    let button = word("play again", 0.72, 0.89);
+    m.reader.words = placement();
+    m.reader.words.push(button.clone());
+    m.evaluate(&frame, &mut controls, 10., 10., false)?;
+    assert_eq!(controls.taps, [button.point]);
+    Ok(())
+}
+
+#[test]
+fn rematch_needs_a_recent_win_and_only_taps_once() -> Result<()> {
+    for delay in [2., 9.] {
+        let (mut menu, frame, mut controls) =
+            from_profile("play_again_on_win=true\n[[queue]]\nbrawler='Bull'\nmatches=3")?;
+        menu.matches.battle(0., "Bull", "auto");
+        menu.reader.words = vec![word("victory", 0.4, 0.1)];
+        menu.evaluate(&frame, &mut controls, 10., 10., false)?;
+        menu.reader.words = vec![word("play", 0.65, 0.9), word("again", 0.75, 0.9)];
+        let now = 10. + delay;
+        menu.evaluate(&frame, &mut controls, now, now, false)?;
+        if delay < 8. {
+            assert_eq!(controls.taps, [[0.7, 0.9]]);
+            menu.reader.words.push(word("continue", 0.85, 0.9));
+            menu.evaluate(&frame, &mut controls, now + 2., now + 2., false)?;
+            assert_eq!(controls.taps.len(), 1);
+        } else {
+            assert!(controls.taps.is_empty());
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn play_again_only_follows_wins_on_the_same_non_trophy_entry() -> Result<()> {
     let again = word("play again", 0.85, 0.9);
     let dismiss = word("continue", 0.6, 0.9);
     for (outcome, target, expected) in [
         ("victory", "wins=2", again.point),
         ("victory", "trophies=1000", dismiss.point),
+        ("victory", "wins=5\ntrophies=1300", dismiss.point),
         ("defeat", "wins=2", dismiss.point),
         (
             "victory",

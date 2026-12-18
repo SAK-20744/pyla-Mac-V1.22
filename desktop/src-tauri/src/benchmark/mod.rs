@@ -78,8 +78,8 @@ impl Simulation {
         }
     }
 
-    fn step(&mut self, tick: &Tick, commands: bool) -> Result<()> {
-        let decision = self.strategy.decide(tick)?;
+    fn step(&mut self, tick: &Tick, commands: bool, mode: &str) -> Result<()> {
+        let decision = self.strategy.decide_for_mode(tick, mode)?;
         let direction = if commands {
             self.touch.actions.clear();
             if tick.terrain.is_some() {
@@ -316,7 +316,7 @@ pub fn run(paths: &Paths, profile: Option<&Path>, args: Options) -> Result<Value
                 mode: Mode::resolve(mode, record["showdown_hud"] == true, &objects),
             };
             let before = Instant::now();
-            simulation.step(&tick, args.verify_terrain)?;
+            simulation.step(&tick, args.verify_terrain, mode)?;
             decision_ms = before.elapsed().as_secs_f64() * 1000.;
             if measured {
                 battles += usize::from(terrain.is_some());
@@ -334,6 +334,7 @@ pub fn run(paths: &Paths, profile: Option<&Path>, args: Options) -> Result<Value
                         ..tick
                     },
                     true,
+                    mode,
                 )?;
                 if measured {
                     if let (Some(a), Some(b)) = (&mask, &terrain) {

@@ -317,7 +317,7 @@ pub fn run(
             captured_at: captured,
             mode: Mode::resolve(&menu.game_mode, showdown, &labels),
         };
-        let decision = strategy.decide(&tick)?;
+        let decision = strategy.decide_for_mode(&tick, &menu.game_mode)?;
         let mut complete = false;
         let action = if intro {
             json!({"state":"Waiting for match to start","tap":null,"text":null,"result":null})

@@ -27,10 +27,19 @@ import { brawlerName, msg, t } from "./i18n";
 
 const trioShowdown = "trio_showdown";
 const defaultAbilities = ["super", "gadget", "hypercharge"];
-const defaultEntry = {
-  brawler: "", style: "balanced", matches: 0, wins: 0, trophies: 0,
+const gadgetModes = [
+  ["auto", msg("Automatic")],
+  ["tap", msg("Tap only")],
+  ["direction", msg("Aim at enemy")],
+  ["place", msg("Place at target")],
+];
+const combatDefaults = {
   reach: 0.43, super_reach: 0.43, retreat_range: 0, projectile_speed: 0, hold_seconds: 0,
-  lob: false, super_lob: false, manual_selection: false, abilities: defaultAbilities,
+  lob: false, super_lob: false, abilities: defaultAbilities, gadget_mode: "auto", gadget_range: 0.24,
+};
+const defaultEntry = {
+  ...combatDefaults,
+  brawler: "", style: "balanced", matches: 0, wins: 0, trophies: 0, manual_selection: false,
 };
 
 function isDefaultEntry(row) {
@@ -64,6 +73,19 @@ export const customActions = [
 ];
 const abilityLabels = { super: msg("Super"), gadget: msg("Gadget"), hypercharge: msg("Hypercharge") };
 
+const encoder = new TextEncoder();
+const reservedNames = new Set(["__proto__", "prototype", "constructor"]);
+
+function validStyleOptions(options) {
+  if (!options || typeof options !== "object" || Array.isArray(options)) return false;
+  const entries = Object.entries(options);
+  return entries.length <= 64 && entries.every(([key, value]) =>
+    key.length && encoder.encode(key).length <= 80 && !reservedNames.has(key) && !/\p{Cc}/u.test(key)
+    && (typeof value === "boolean" || Number.isFinite(value)
+      || (typeof value === "string" && encoder.encode(value).length <= 256))
+  );
+}
+
 export function readProfile(profile) {
   try {
     const doc = parse(profile);
@@ -95,8 +117,13 @@ export function readProfile(profile) {
     const library = doc.pyla_styles ?? {};
     if (typeof library !== "object" || Array.isArray(library) || Object.keys(library).length > 32 ||
       Object.entries(library).some(([name, code]) => !name.trim() || Array.from(name).length > 80 ||
-        ["__proto__", "prototype", "constructor"].includes(name) || typeof code !== "string" ||
-        !code.trim() || new TextEncoder().encode(code).length > 65536)) {
+        reservedNames.has(name) || /\p{Cc}/u.test(name) || typeof code !== "string" ||
+        !code.trim() || encoder.encode(code).length > 65536)) {
+      throw new Error(t("Invalid Pyla playstyle library."));
+    }
+    const options = doc.pyla_options ?? {};
+    if (typeof options !== "object" || Array.isArray(options) ||
+      Object.entries(options).some(([name, values]) => !Object.hasOwn(library, name) || !validStyleOptions(values))) {
       throw new Error(t("Invalid Pyla playstyle library."));
     }
     for (const { style } of queue) {
@@ -149,7 +176,19 @@ export function readProfile(profile) {
     ) {
       throw new Error(t("Manual selection must be true or false."));
     }
+    if (["camera_tracking", "read_badges", "projectile_dodge"].some(
+      key => doc[key] !== undefined && typeof doc[key] !== "boolean"
+    ) || (doc.aim_delay_ms !== undefined &&
+      (!Number.isInteger(doc.aim_delay_ms) || doc.aim_delay_ms < 0 || doc.aim_delay_ms > 250))
+      || (doc.minimum_attack_delay !== undefined &&
+        (!Number.isFinite(doc.minimum_attack_delay) || doc.minimum_attack_delay < 0 || doc.minimum_attack_delay > 10))) {
+      throw new Error(t("Check the combat settings."));
+    }
     for (const [index, entry] of queue.entries()) {
+      if ((entry.gadget_mode !== undefined && !gadgetModes.some(([key]) => key === entry.gadget_mode)) ||
+          (entry.gadget_range !== undefined && !(Number.isFinite(entry.gadget_range) && entry.gadget_range >= 0.05 && entry.gadget_range <= 2))) {
+        throw new Error(t("Check the gadget settings for queue entry {position}.", { position: index + 1 }));
+      }
       for (const field of ["matches", "wins", "trophies"]) {
         const value = entry[field];
         if (value !== undefined && (!Number.isInteger(value) || value < 0))
@@ -378,6 +417,12 @@ function QueueEditor({ editing, entry, rows, doc, setProfile, edit, move, remove
     );
   }
 
+  function restoreCombatDefaults() {
+    const next = { ...entry };
+    for (const key of Object.keys(combatDefaults)) delete next[key];
+    edit(rows.map((row, i) => i === editing ? next : row));
+  }
+
   function shiftEntry(offset) {
     const target = editing + offset;
     if (target + offset < 0 || target + offset >= moveLimit) {
@@ -496,15 +541,7 @@ function QueueEditor({ editing, entry, rows, doc, setProfile, edit, move, remove
           variant="ghost-muted"
           size="sm"
           disabled={!preset}
-          onClick={() =>
-            edit(
-              rows.map((row, n) =>
-                n === editing
-                  ? { ...row, ...preset, abilities: defaultAbilities }
-                  : row,
-              ),
-            )
-          }
+          onClick={restoreCombatDefaults}
         >
           {t("Use brawler defaults")}
         </Button>
@@ -541,6 +578,29 @@ function QueueEditor({ editing, entry, rows, doc, setProfile, edit, move, remove
           ))}
         </div>
 
+        {enabledAbilities.includes("gadget") && (
+          <div className="fields editor-options">
+            <label>
+              {t("Gadget aiming")}
+              <Dropdown
+                label={t("Gadget aiming")}
+                value={selected.gadget_mode}
+                onChange={value => field("gadget_mode", value)}
+                options={gadgetModes.map(([key, label]) => [key, t(label)])}
+              />
+            </label>
+            {["direction", "place"].includes(selected.gadget_mode) && (
+              <NumberSetting
+                label={t("Gadget range")}
+                min={0.05}
+                max={2}
+                step="any"
+                value={selected.gadget_range}
+                onChange={value => field("gadget_range", value)}
+              />
+            )}
+          </div>
+        )}
         <p className="hint">
           {t("Range uses screen heights. Speed uses screen heights per second. Zero speed disables aim prediction.")}
         </p>

@@ -1,21 +1,23 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 use anyhow::{Context, Result, bail, ensure};
+use cpu_time::ThreadTime;
 use monty::{MontyRun, RunProgress};
 use monty_types::{
-    CompileOptions, DateTimeSource, MontyObject as Object, NameLookupResult, ObjectRef, OsPolicy,
-    PrintWriter, ResourceLimits, ResourceTracker, SleepMode,
+    CompileOptions, DateTimeSource, ExcType, MontyException, MontyObject as Object,
+    NameLookupResult, ObjectRef, OsPolicy, PrintWriter, ResourceLimits, ResourceTracker, SleepMode,
 };
 use serde_json::{Value, json};
 use std::io::{BufRead, Read, Write};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 #[global_allocator]
 static ALLOC: monty_alloc::LimitedAllocator = monty_alloc::LimitedAllocator;
 
 const LIMIT: usize = 4 * 1024 * 1024;
+const STEP_LIMIT: Duration = Duration::from_millis(50);
 const MAX_STATE: usize = 64 * 1024;
-const NAMES: [&str; 20] = [
+const NAMES: [&str; 24] = [
     "width",
     "brawler",
     "brawlers_info",
@@ -36,6 +38,10 @@ const NAMES: [&str; 20] = [
     "frame_received_at",
     "objective_points",
     "gas_counts",
+    "navigation",
+    "ground",
+    "style_options",
+    "observations",
 ];
 const ACTIONS: [&str; 6] = [
     "attack",
@@ -124,6 +130,11 @@ struct Program {
     changed: f64,
 }
 
+fn retry_budget(error: &MontyException, elapsed: Duration, cpu: Duration) -> Option<Duration> {
+    (error.exc_type() == ExcType::TimeoutError && elapsed >= STEP_LIMIT && cpu < STEP_LIMIT / 2)
+        .then(|| STEP_LIMIT - cpu)
+}
+
 impl Program {
     fn new(source: &str) -> Result<Self> {
         ensure!(
@@ -131,7 +142,7 @@ impl Program {
             "Invalid playstyle length"
         );
         let code = format!(
-            "{}\n{}\n(movement, actions, persistent_data)",
+            "{}\n{}\n((0,0) if movement is None else movement, actions, persistent_data, action_aims)",
             include_str!("helpers.pyla"),
             source
         );
@@ -152,16 +163,12 @@ impl Program {
         })
     }
 
-    fn execute(
-        &mut self,
+    fn start(
+        &self,
         context: &Value,
-        mut gas: impl FnMut(f64, f64) -> Result<Value>,
-    ) -> Result<Value> {
-        let now = context["now"].as_f64().context("Missing time")?;
-        if let Some(terrain) = context.get("terrain") {
-            self.walls = value(&terrain["walls"]);
-            self.bushes = value(&terrain["bushes"]);
-        }
+        now: f64,
+        budget: Duration,
+    ) -> Result<RunProgress, MontyException> {
         let inputs = NAMES
             .iter()
             .map(|&name| match name {
@@ -170,6 +177,7 @@ impl Program {
                 "persistent_data" => self.state.clone(),
                 "last_movement" => Object::tuple(self.movement.map(Object::float)),
                 "last_movement_change_time" => Object::float(self.changed),
+                "navigation" => Object::function("navigation", None),
                 "gas_counts" => Object::function("gas_counts", None),
                 _ => value(&context[name]),
             })
@@ -177,7 +185,7 @@ impl Program {
         let tracker = ResourceTracker::new(
             ResourceLimits::default()
                 .max_memory(LIMIT)
-                .max_feed_duration(Duration::from_millis(50))
+                .max_feed_duration(budget)
                 .max_recursion_depth(64)
                 .max_suspensions(128)
                 .max_total_sleep(Duration::ZERO),
@@ -191,11 +199,31 @@ impl Program {
             },
             ..Default::default()
         };
-        let mut step =
-            self.run
-                .clone()
-                .with_os_policy(policy)
-                .start(inputs, tracker, PrintWriter::Disabled);
+        self.run
+            .clone()
+            .with_os_policy(policy)
+            .start(inputs, tracker, PrintWriter::Disabled)
+    }
+
+    fn execute(
+        &mut self,
+        context: &Value,
+        mut request: impl FnMut(Value) -> Result<Value>,
+    ) -> Result<Value> {
+        let now = context["now"].as_f64().context("Missing time")?;
+        if let Some(terrain) = context.get("terrain") {
+            self.walls = value(&terrain["walls"]);
+            self.bushes = value(&terrain["bushes"]);
+        }
+        let cpu = ThreadTime::try_now();
+        let wall = Instant::now();
+        let mut step = self.start(context, now, STEP_LIMIT);
+        if let Err(error) = &step
+            && let Ok(used) = cpu.and_then(|clock| clock.try_elapsed())
+            && let Some(remaining) = retry_budget(error, wall.elapsed(), used)
+        {
+            step = self.start(context, now, remaining);
+        }
         for _ in 0..=128 {
             step = match step.map_err(|e| anyhow::anyhow!("{e}"))? {
                 RunProgress::Complete(result) => return self.output(result, now),
@@ -205,7 +233,17 @@ impl Program {
                 RunProgress::FunctionCall(call) if call.function_name == "gas_counts" => {
                     let a = finite(call.args.arg(0).context("Missing gas threshold")?)?;
                     let b = finite(call.args.arg(1).context("Missing gas radius")?)?;
-                    call.resume(value(&gas(a, b)?), PrintWriter::Disabled)
+                    call.resume(
+                        value(&request(json!({"gas":[a,b]}))?),
+                        PrintWriter::Disabled,
+                    )
+                }
+                RunProgress::FunctionCall(call) if call.function_name == "navigation" => {
+                    let mut args = [0.; 6];
+                    for (i, v) in args.iter_mut().enumerate() {
+                        *v = finite(call.args.arg(i).context("Missing navigation argument")?)?;
+                    }
+                    call.resume(value(&request(json!({"nav":args}))?), PrintWriter::Disabled)
                 }
                 RunProgress::FunctionCall(call) => {
                     bail!("Unsupported playstyle function: {}", call.function_name)
@@ -218,7 +256,7 @@ impl Program {
 
     fn output(&mut self, out: Object, now: f64) -> Result<Value> {
         let parts = out.as_ref().items().context("Invalid output")?;
-        let [movement, actions, state] = parts.as_slice() else {
+        let [movement, actions, state, aims] = parts.as_slice() else {
             bail!("Invalid output")
         };
         let coords = movement.items().context("Invalid movement")?;
@@ -239,12 +277,34 @@ impl Program {
             .collect::<Result<Vec<_>>>()?;
         ensure!(state.type_name() == "dict", "Invalid persistent data");
         state_limit(*state, 0, &mut { MAX_STATE })?;
+        let mut out = json!({"movement":movement,"actions":actions});
+        let pairs = aims.items().context("Invalid aim list")?;
+        ensure!(pairs.len() <= actions.len(), "Too many aims");
+        if !pairs.is_empty() {
+            let mut offsets = vec![None; actions.len()];
+            for pair in pairs {
+                let values = pair.items().context("Invalid aim")?;
+                let [idx, x, y] = values.as_slice() else {
+                    bail!("Invalid aim")
+                };
+                let index = finite(*idx)?;
+                ensure!(index.fract() == 0. && index >= 0., "Invalid action index");
+                let slot = offsets
+                    .get_mut(index as usize)
+                    .context("Invalid action index")?;
+                ensure!(slot.is_none(), "Duplicate action aim");
+                let (x, y) = (finite(*x)?, finite(*y)?);
+                ensure!(x.hypot(y).is_finite(), "Invalid aim");
+                *slot = Some([x, y]);
+            }
+            out["aims"] = json!(offsets);
+        }
         if movement != self.movement {
             self.changed = now;
             self.movement = movement;
         }
         self.state = (*state).to_owned();
-        Ok(json!({"movement":movement,"actions":actions}))
+        Ok(out)
     }
 }
 
@@ -274,9 +334,9 @@ fn run(input: &mut impl BufRead, out: &mut impl Write) -> Result<()> {
         .map_err(anyhow::Error::msg)?;
     send(out, &Value::Bool(true))?;
     while let Some(context) = read(input)? {
-        let result = program.execute(&context, |threshold, radius| {
-            send(out, &json!({"gas":[threshold,radius]}))?;
-            read(input)?.context("Missing gas sample")
+        let result = program.execute(&context, |query| {
+            send(out, &query)?;
+            read(input)?.context("Missing playstyle response")
         })?;
         send(out, &result)?;
     }
@@ -329,7 +389,7 @@ mod tests {
         let mut frame = context();
         frame["frame_received_at"] = json!(42.25);
         frame["terrain"] = json!({"walls":[[1,2,3,4]],"bushes":[]});
-        let result = script.execute(&frame, |_, _| unreachable!())?;
+        let result = script.execute(&frame, |_| unreachable!())?;
         assert_eq!(result["movement"], json!([1.0, 0.25]));
         Ok(())
     }
@@ -344,8 +404,8 @@ mod tests {
         .unwrap();
         for n in 1..=3 {
             let result = script
-                .execute(&context(), |threshold, radius| {
-                    assert_eq!((threshold, radius), (7000., 1.5));
+                .execute(&context(), |query| {
+                    assert_eq!(query["gas"], json!([7000., 1.5]));
                     Ok(json!({"left":12}))
                 })
                 .unwrap();
@@ -362,20 +422,76 @@ mod tests {
         let mut frame = context();
         frame["terrain"] = json!({"walls":[[1,2,3,4]],"bushes":[[0,0,1,1],[4,4,5,5]]});
         for input in [frame, context()] {
-            let result = script.execute(&input, |_, _| unreachable!())?;
+            let result = script.execute(&input, |_| unreachable!())?;
             assert_eq!(result["movement"], json!([1., 2.]));
         }
         let mut empty = context();
         empty["terrain"] = json!({"walls":[],"bushes":[]});
-        let result = script.execute(&empty, |_, _| unreachable!())?;
+        let result = script.execute(&empty, |_| unreachable!())?;
         assert_eq!(result["movement"], json!([0., 0.]));
         Ok(())
     }
 
     #[test]
+    fn aimed_actions_keep_their_own_offsets() -> Result<()> {
+        let mut script = Program::new(
+            "attack(x=3,y=4,relative=True)\nuse_super(x=960,y=510)\nuse_gadget()\nmovement=None",
+        )?;
+        let mut input = context();
+        input["ground"] = json!([960, 540]);
+        let out = script.execute(&input, |_| unreachable!())?;
+        assert_eq!(out["aims"], json!([[3., 4.], [0., -30.], null]));
+        assert_eq!(out["movement"], json!([0., 0.]));
+        Ok(())
+    }
+
+    #[test]
+    fn script_motion_uses_frame_coordinates_and_keeps_stationary_targets() -> Result<()> {
+        let mut frame = context();
+        frame["ground"] = json!([960, 540, 27, -54]);
+        frame["observations"] = json!({
+            "range":500,
+            "enemies":[{"id":2,"point":[1068, 540],"motion":[0,1]}],
+            "shots":[
+                {"id":1,"point":[852,540],"velocity":[4,0],"team":"enemy","radius":0.1},
+                {"id":2,"point":[906,540],"velocity":[4,0],"team":"enemy","radius":0.1},
+                {"id":3,"point":[906,540],"velocity":[-4,0],"team":"enemy","radius":0.1},
+                {"id":4,"point":[906,540],"velocity":[4,0],"team":"ally","radius":0.1}
+            ]
+        });
+        let mut script = Program::new(
+            r#"p = (960,540)
+foe = (1068,540)
+assert screen_point(world_point(p)) == p
+v = compute_enemy_movement(foe)
+assert v == (0,1)
+assert calculate_intercept_point(p,foe,v,0) == foe
+assert calculate_intercept_point(p,foe,v,3000)[1] > 540
+assert future_position(p,1,(1,0),600) == foe
+assert [s["id"] for s in incoming_projectiles()] == [2,1]
+movement = (len(incoming_projectiles(0.3)),len(find_projectiles()))"#,
+        )?;
+        let out = script.execute(&frame, |_| unreachable!())?;
+        assert_eq!(out["movement"], json!([1., 4.]));
+        Ok(())
+    }
+
+    #[test]
+    fn a_descheduled_script_can_only_use_its_remaining_cpu_budget() {
+        let ms = Duration::from_millis;
+        let timeout = MontyException::new(ExcType::TimeoutError, None);
+        assert_eq!(retry_budget(&timeout, ms(187), ms(3)), Some(ms(47)));
+        assert_eq!(retry_budget(&timeout, ms(187), ms(50)), None);
+        assert_eq!(retry_budget(&timeout, ms(187), ms(25)), None);
+        assert_eq!(retry_budget(&timeout, ms(1), ms(1)), None);
+        let error = MontyException::new(ExcType::ValueError, None);
+        assert_eq!(retry_budget(&error, ms(187), ms(3)), None);
+    }
+
+    #[test]
     fn limits_script_execution_time() -> Result<()> {
         let error = Program::new("for i in range(10000000): x = i + 1")?
-            .execute(&context(), |_, _| unreachable!())
+            .execute(&context(), |_| unreachable!())
             .unwrap_err();
         assert!(error.to_string().contains("TimeoutError"), "{error}");
         Ok(())
@@ -385,6 +501,10 @@ mod tests {
     fn rejects_bad_outputs() {
         for script in [
             "actions=['wrong']",
+            "actions=['attack']; action_aims=[(-1, 0, 1)]",
+            "actions=['attack']; action_aims=[(0.5, 0, 1)]",
+            "actions=['attack']; action_aims=[(1, 0, 1)]",
+            "actions=['attack','gadget']; action_aims=[(0, 0, 1), (0, 1, 0)]",
             "movement=(float('inf'),0)",
             "persistent_data=[]",
             "persistent_data['x']=persistent_data",
@@ -392,7 +512,7 @@ mod tests {
             assert!(
                 Program::new(script)
                     .unwrap()
-                    .execute(&context(), |_, _| unreachable!())
+                    .execute(&context(), |_| unreachable!())
                     .is_err()
             );
         }

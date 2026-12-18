@@ -365,12 +365,14 @@ impl Touch for AndroidTouch {
             for i in 1..=steps {
                 self.device
                     .cancel
-                    .wait((duration * i / steps).saturating_sub(began.elapsed()))?;
+                    .wait((duration * i / (steps + 1)).saturating_sub(began.elapsed()))?;
                 let t = f64::from(i) / f64::from(steps);
                 let p = std::array::from_fn(|j| from[j] + t * (to[j] - from[j]));
                 bridge.send(&self.device, format!("at 1 {}", pair(self.rect.pixels(p))))?;
             }
-            Ok(())
+            self.device
+                .cancel
+                .wait(duration.saturating_sub(began.elapsed()))
         })();
         let release = bridge.write(&self.device, "up 1".into());
         drag.and(release)
