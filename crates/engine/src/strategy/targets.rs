@@ -80,7 +80,11 @@ impl Tracker {
         });
         let mut targets = scene.select(tick, holding, tracking, &senses.enemies);
         let enemy = targets.selected.filter(|o| o.label == "enemy");
-        self.target = enemy.map(|o| (o.point, stamp));
+        self.target = enemy.map(|o| (o.point, stamp)).or_else(|| {
+            self.target.filter(|(_, at)| {
+                tick.settings.spline_paths && !holding && (0.0..=0.25).contains(&(stamp - at))
+            })
+        });
         let last = self.approach.take();
         if tick.team_support()
             && let Some(enemy) = enemy
@@ -100,7 +104,10 @@ impl Tracker {
             }
             self.approach = Some(track);
         }
-        if tick.team_support() && tick.settings.smooth_movement && targets.threats.is_empty() {
+        if tick.team_support()
+            && (tick.settings.smooth_movement || tick.settings.spline_paths)
+            && targets.threats.is_empty()
+        {
             targets.ally = self.follow(scene, targets.ally, senses.camera, stamp);
         } else {
             self.ally = None;

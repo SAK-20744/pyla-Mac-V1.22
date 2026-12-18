@@ -754,6 +754,7 @@
     "Restart if no player (s)": "プレイヤー未検出時の再起動まで（秒）",
     "Set any timer to zero to disable it.": "各タイマーは 0 にすると無効になります。",
     "Resume unfinished queue on this device": "この端末の未完了のキューを再開",
+    "Smooth route with splines": "スプラインで経路を滑らかにする",
     "Smooth movement": "移動を滑らかにする",
     "Play again after a win unless a trophy target is set": "トロフィー目標がない場合は勝利後に再プレイ",
     "Exit Showdown after elimination": "倒されたらバトルロイヤルを退出",

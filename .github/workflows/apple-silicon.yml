@@ -1,0 +1,99 @@
+name: Publish Apple Silicon ZIP
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths-ignore: ['**.md']
+
+concurrency:
+  group: native-apple-silicon-main
+  cancel-in-progress: ${{ github.event_name == 'push' }}
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    runs-on: [self-hosted, macOS, ARM64]
+    env:
+      MACOSX_DEPLOYMENT_TARGET: '15.0'
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          clean: true
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - run: test "$(uname -m)" = arm64
+      - run: command -v nasm || brew install nasm
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          key: ${{ runner.os }}-${{ runner.arch }}
+      - run: npm ci --prefix desktop
+      - run: python3 -m unittest discover -s tools -p "test_analyze_session_log.py" -v
+      - run: python3 tools/motion_simulation.py -v
+      - run: cargo xtask test
+        env:
+          ALYP_UI_TEST_ON_HOSTED_RUNNER: '1'
+      - run: cargo xtask package
+      - name: Test desktop startup and history migration from the downloadable ZIP
+        run: |
+          test -s dist/Alyp-macos-arm64.zip
+          ditto -x -k dist/Alyp-macos-arm64.zip "$RUNNER_TEMP/upgrade"
+          export ALYP_TEST_APP="$RUNNER_TEMP/upgrade/Alyp.app/Contents/MacOS/Alyp"
+          test -x "$ALYP_TEST_APP"
+          test "$(lipo -archs "$ALYP_TEST_APP")" = arm64
+          cargo test --locked -p alyp --test storage
+      - run: cd dist && shasum -a 256 Alyp-macos-arm64.zip > SHA256SUMS
+      - uses: actions/upload-artifact@v6
+        with:
+          name: mac-archive
+          overwrite: true
+          path: |
+            dist/Alyp-macos-arm64.zip
+            dist/SHA256SUMS
+          if-no-files-found: error
+          compression-level: 0
+
+  hosted-ui:
+    uses: ./.github/workflows/macos.yml
+    with:
+      check_only: true
+
+  publish:
+    needs: [build, hosted-ui]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: mac-archive
+      - run: test -s Alyp-macos-arm64.zip && test -s SHA256SUMS && sha256sum -c SHA256SUMS
+      - name: Publish tested archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # Re-running just publish reuses the tested artifact and any partial draft.
+          tag="mac-${GITHUB_SHA:0:12}-$GITHUB_RUN_ID"
+          export GH_REPO="$GITHUB_REPOSITORY"
+          if info=$(gh release view "$tag" --json isDraft,targetCommitish); then
+            test "$(jq -r .targetCommitish <<< "$info")" = "$GITHUB_SHA"
+            if [[ $(jq -r .isDraft <<< "$info") == false ]]; then
+              mkdir published
+              gh release download "$tag" -D published -p Alyp-macos-arm64.zip -p SHA256SUMS
+              cmp SHA256SUMS published/SHA256SUMS
+              (cd published && sha256sum -c SHA256SUMS)
+              exit 0
+            fi
+          else
+            gh release create "$tag" --draft --target "$GITHUB_SHA" \
+              --title "Apple Silicon build ${GITHUB_SHA:0:12}" \
+              --notes "macOS 15 or newer. Extract Alyp-macos-arm64.zip and move Alyp.app to Applications. Ad-hoc signed, without Apple notarization. Includes optional spline routes and Showdown portal exit recovery."
+          fi
+          gh release upload "$tag" Alyp-macos-arm64.zip SHA256SUMS --clobber
+          gh release edit "$tag" --draft=false --latest

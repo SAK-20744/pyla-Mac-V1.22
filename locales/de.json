@@ -695,6 +695,7 @@
     "Restart if no player (s)": "Neustart ohne Spieler nach (s)",
     "Set any timer to zero to disable it.": "Mit 0 deaktivierst du das jeweilige Zeitlimit.",
     "Resume unfinished queue on this device": "Unvollständige Warteschlange auf diesem Gerät fortsetzen",
+    "Smooth route with splines": "Route mit Splines glätten",
     "Smooth movement": "Flüssige Bewegungen",
     "Play again after a win unless a trophy target is set": "Nach einem Sieg erneut spielen, wenn kein Trophäenziel gesetzt ist",
     "Exit Showdown after elimination": "Showdown nach dem Ausscheiden verlassen",

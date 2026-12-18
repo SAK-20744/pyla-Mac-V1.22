@@ -647,6 +647,7 @@
     "Restart if no player (s)": "Oyuncu bulunamazsa yeniden başlat (sn)",
     "Set any timer to zero to disable it.": "Bir zamanlayıcıyı kapatmak için 0 gir.",
     "Resume unfinished queue on this device": "Bu cihazdaki yarım kalan sıraya devam et",
+    "Smooth route with splines": "Rotayı spline eğrileriyle yumuşat",
     "Smooth movement": "Hareketleri yumuşat",
     "Play again after a win unless a trophy target is set": "Kupa hedefi yoksa galibiyetten sonra tekrar oyna",
     "Exit Showdown after elimination": "Elenince Hesaplaşma’dan çık",

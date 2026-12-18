@@ -709,6 +709,7 @@
     "Restart if no player (s)": "Reiniciar se o jogador não for detectado (s)",
     "Set any timer to zero to disable it.": "Defina qualquer temporizador como zero para desativá-lo.",
     "Resume unfinished queue on this device": "Retomar a fila inacabada neste dispositivo",
+    "Smooth route with splines": "Suavizar a rota com splines",
     "Smooth movement": "Suavizar movimentos",
     "Play again after a win unless a trophy target is set": "Jogar de novo após uma vitória se não houver uma meta de troféus",
     "Exit Showdown after elimination": "Sair do Combate após ser eliminado",

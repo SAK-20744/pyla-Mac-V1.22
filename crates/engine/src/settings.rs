@@ -253,6 +253,7 @@ pub struct Settings {
     pub aim_delay_ms: u32,
     pub minimum_attack_delay: f64,
     pub smooth_movement: bool,
+    pub spline_paths: bool,
     pub custom_priorities: [String; 5],
     #[serde(skip_serializing_if = "Option::is_none")]
     pub default_playstyle: Option<String>,
@@ -303,6 +304,7 @@ impl Default for Settings {
             aim_delay_ms: 0,
             minimum_attack_delay: 0.28,
             smooth_movement: true,
+            spline_paths: false,
             custom_priorities: PRIORITIES.map(String::from),
             default_playstyle: None,
             brawler_playstyles: BTreeMap::new(),

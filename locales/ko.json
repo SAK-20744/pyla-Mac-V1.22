@@ -756,6 +756,7 @@
     "Restart if no player (s)": "플레이어 미감지 시 재시작까지(초)",
     "Set any timer to zero to disable it.": "타이머를 끄려면 값을 0으로 설정하세요.",
     "Resume unfinished queue on this device": "이 기기에서 진행 중이던 대기열 이어서 실행",
+    "Smooth route with splines": "스플라인으로 경로 부드럽게 하기",
     "Smooth movement": "부드러운 이동",
     "Play again after a win unless a trophy target is set": "트로피 목표가 없으면 승리 후 다시 플레이",
     "Exit Showdown after elimination": "탈락 시 쇼다운 나가기",

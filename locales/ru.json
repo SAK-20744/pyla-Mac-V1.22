@@ -841,6 +841,7 @@
     "Restart if no player (s)": "Перезапуск, если игрок не найден (с)",
     "Set any timer to zero to disable it.": "Укажите ноль, чтобы отключить таймер.",
     "Resume unfinished queue on this device": "Продолжать незавершённую очередь на этом устройстве",
+    "Smooth route with splines": "Сглаживать маршрут сплайнами",
     "Smooth movement": "Сглаживать движения",
     "Play again after a win unless a trophy target is set": "Играть снова после победы, если не задана цель по трофеям",
     "Exit Showdown after elimination": "Выходить из столкновения после выбывания",

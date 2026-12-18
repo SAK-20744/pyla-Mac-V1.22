@@ -754,6 +754,7 @@
     "Restart if no player (s)": "Restart przy braku gracza (s)",
     "Set any timer to zero to disable it.": "Ustaw wartość 0, by wyłączyć dany licznik.",
     "Resume unfinished queue on this device": "Wznów niedokończoną kolejkę na tym urządzeniu",
+    "Smooth route with splines": "Wygładzaj trasę krzywymi sklejanymi",
     "Smooth movement": "Wygładzaj ruch",
     "Play again after a win unless a trophy target is set": "Graj ponownie po wygranej, jeśli nie ustawiono celu pucharów",
     "Exit Showdown after elimination": "Opuść Starcie po wyeliminowaniu",

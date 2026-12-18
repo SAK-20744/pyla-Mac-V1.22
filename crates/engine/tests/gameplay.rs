@@ -397,6 +397,7 @@ fn support_abandons_a_remembered_cube_when_the_lane_becomes_exposed() -> anyhow:
 #[test]
 fn idle_after_teleport_leaves_the_pad_away_from_water() -> anyhow::Result<()> {
     let mut game = Duo::new()?;
+    game.settings.spline_paths = true;
     game.settings.queue[0].style = "custom".into();
     game.settings.custom_priorities[0] = "hold".into();
     assert!(game.tick(1., &[])?.direction.is_none());

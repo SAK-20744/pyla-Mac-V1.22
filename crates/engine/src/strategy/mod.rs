@@ -13,6 +13,7 @@ mod pickups;
 mod reserve;
 mod route;
 mod script;
+mod spline;
 mod steering;
 mod support;
 mod targets;
@@ -179,6 +180,7 @@ impl Tick<'_> {
 #[derive(Default)]
 pub struct Strategy {
     tracker: Tracker,
+    spline_cache: spline::Cache,
     cube: Option<(Point, f64)>,
     pickups: Option<pickups::Routes>,
     senses: perception::Perception,
@@ -303,6 +305,7 @@ impl Strategy {
     }
 
     pub fn decide_for_mode(&mut self, tick: &Tick, mode: &str) -> Result<Decision> {
+        let cached = std::mem::take(&mut self.spline_cache);
         let previous_heading = self.movement.heading.take();
         let guard_since = self.movement.guard_since.take();
         let previous_cube = self.cube.take();
@@ -579,7 +582,23 @@ impl Strategy {
             self.movement = Movement::default();
         }
         let field = pickup_grid.as_deref().unwrap_or(&grid);
-        decision.direction = if tick.settings.smooth_movement && gas.is_none() && !leaving_pad {
+        let curve = if tick.settings.spline_paths
+            && grid.safe_ground(origin)
+            && !leaving_pad
+            && !retreat
+            && !near_gas
+            && gas.is_none()
+        {
+            self.spline_cache = cached;
+            self.spline_cache
+                .plan(field, &scene, &path, stamp, dest, self.senses.camera)
+        } else {
+            None
+        };
+        let planned = curve.as_ref().map(|_| path.clone());
+        decision.direction = if let Some(points) = &curve {
+            spline::direction(field, &scene, points)
+        } else if tick.settings.smooth_movement && gas.is_none() && !leaving_pad {
             steering::direction(field, &scene, &path, (!retreat).then_some(dest.0))
         } else {
             step(&path).and_then(unit)
@@ -650,7 +669,12 @@ impl Strategy {
         } else {
             dest.1.label().into()
         };
-        decision.path = path.iter().map(|&p| grid.center(p)).collect();
+        decision.path = if planned.as_ref().is_some_and(|p| Arc::ptr_eq(p, &path)) {
+            curve.unwrap_or_default()
+        } else {
+            self.spline_cache = Default::default();
+            path.iter().map(|&p| grid.center(p)).collect()
+        };
         Ok(decision)
     }
 }
