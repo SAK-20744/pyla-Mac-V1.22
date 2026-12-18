@@ -108,7 +108,7 @@ pub(super) fn route(grid: &Grid, scene: &Scene, path: &[Cell]) -> Option<Vec<Poi
     knots.push((path.len() - 1, grid.center(*path.last()?)));
     let mut points = vec![knots[0].1];
     for (i, pair) in knots.windows(2).enumerate() {
-        let [(_, a), (_, b)] = [pair[0], pair[1]];
+        let [(from, a), (to, b)] = [pair[0], pair[1]];
         let leg = [b[0] - a[0], b[1] - a[1]];
         let start = if i == 0 {
             leg
@@ -131,8 +131,17 @@ pub(super) fn route(grid: &Grid, scene: &Scene, path: &[Cell]) -> Option<Vec<Poi
             [grid.w as f64, grid.h as f64],
             &clear,
         ) {
-            // The next planning tick can choose a new route. Never publish
-            // or drive an unvalidated straight connection to the next knot.
+            // A distant blocked endpoint must not erase the entire approach.
+            // Keep only consecutive, verified steps of this grid leg.
+            let mut last = a;
+            for &cell in &path[from + 1..=to] {
+                let next = grid.center(cell);
+                if !clear(last, next) {
+                    break;
+                }
+                points.push(next);
+                last = next;
+            }
             break;
         }
     }

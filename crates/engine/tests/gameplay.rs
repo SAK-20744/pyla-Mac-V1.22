@@ -395,6 +395,24 @@ fn support_abandons_a_remembered_cube_when_the_lane_becomes_exposed() -> anyhow:
 }
 
 #[test]
+fn spline_follow_makes_progress_when_indicator_overlaps_unsafe_floor() -> anyhow::Result<()> {
+    let mut game = Duo::new()?;
+    game.settings.spline_paths = true;
+    game.terrain = Terrain {
+        w: 71,
+        h: 40,
+        data: Arc::new(vec![0; 71 * 40]),
+    };
+    Arc::make_mut(&mut game.terrain.data)[20 * 71 + 66] = 8;
+    let result = game.tick(1., &[("teammate_indicator", 0.94)])?;
+    assert_eq!(result.reason, "Moving toward an ally");
+    assert!(result.direction.is_some_and(|d| d[0] > 0.));
+    assert!(result.path.len() >= 2);
+    assert!(result.path.iter().all(|p| p[0] < 66. / 71.));
+    Ok(())
+}
+
+#[test]
 fn idle_after_teleport_leaves_the_pad_away_from_water() -> anyhow::Result<()> {
     let mut game = Duo::new()?;
     game.settings.spline_paths = true;
